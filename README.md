@@ -41,14 +41,14 @@ Powered by [**TokenBoom/rabbitcontrol-core**](https://github.com/TokenBoom/rabbi
 ## Features
 
 - **Adaptive Tablet & Large-Screen UI**: Responsive window-size breakpoints (`Compact` / `Medium` / `Expanded`) switching to a slim `NavigationRail`, persistent List-Detail two-pane layouts for Devices & Settings, two-column Remote Assistance, split-pane File Transfer & collapsible-sidebar Terminal, centered adaptive dialogs (`RabbitAdaptiveSheet`), anchored server popover, and tablet-scaled remote session controls.
-- **Server Discovery & PKI Verification**: Connect to self-hosted RabbitControl servers (default API port `21118`) with 64-character SHA-256 CA fingerprint verification and dynamic core hot-updates (`core-v*` verified via ECDSA P-256 with automatic rollback).
+- **Server Discovery & PKI Verification**: Connect to self-hosted RabbitControl servers (default API port `21118`) with 64-character SHA-256 CA fingerprint verification and dynamic core hot-updates (from unified `TokenBoom/rabbitcontrol-core` Releases, verified via ECDSA P-256, SHA-256, and 16 KB page alignment with automatic rollback).
 - **Account & Device Management**: Sign in with RabbitControl credentials, manage bound devices, filter by online status, remove devices, inspect details, and send Wake-on-LAN (WoL) packets.
 - **Connection Strategy & Networking**: Configurable connection mode (`Auto` / `P2P Only` / `TCP Relay`) with immediate in-session switching, SOCKS5 / HTTP outbound proxy support, UPnP / NAT-PMP port mapping diagnostics, and automatic network route-change recovery (`NetworkRouteMonitor`).
 - **Low-Latency Remote Desktop**:
-  - Hardware-accelerated H.264 / HEVC / AV1 video decoding via Android `MediaCodec` / `SurfaceView` with hot-switchable HW/SW decode, live HUD codec telemetry, and High-Refresh Advisory prompts.
-  - Multi-display switching and virtual display creation/removal (`DisplaysState`, HiDPI 2x, phone aspect ratio preset).
-  - Precision touch layer (`PrecisionTouchLayer`) supporting tap (left-click), long-press (right-click), single-finger drag, two-finger scroll, trackpad/direct modes, full virtual keyboard, desktop key combos, and customizable key-mapping overlay.
-- **Privacy, Mute & mTLS Security**: In-session Privacy Curtain (`Off` / `Privacy` / `Black Screen`), Remote Host Mute (auto-restored on disconnect), Android Keystore credential storage, and mTLS peer certificate SHA-256 fingerprint viewer.
+  - Hardware-accelerated H.264 / HEVC / AV1 video decoding via Android `MediaCodec` / `SurfaceView` with hot-switchable HW/SW decode, live HUD codec telemetry, `Auto` bitrate negotiation, and High-Refresh Advisory prompts.
+  - Multi-display switching, original-resolution FPS switching `(0, 0, fps)`, and virtual display creation/removal (`DisplaysState`, HiDPI logical display reporting / 2x, phone aspect ratio preset).
+  - Precision touch layer (`PrecisionTouchLayer`) supporting tap (left-click), long-press (right-click), single-finger drag, pixel-level smooth two-finger scrolling (`MouseWheelPixel`), trackpad/direct modes, full virtual keyboard, desktop key combos, and customizable key-mapping overlay.
+- **App Lock, Privacy, Mute & mTLS Security**: Client App Lock (4–6 digit PIN & `BiometricPrompt` quick unlock), in-session Privacy Curtain (`Off` / `Privacy` / `Black Screen`), Remote Host Mute (auto-restored on disconnect), Android Keystore credential storage, and mTLS peer certificate SHA-256 fingerprint viewer.
 - **Remote Tools**: Built-in File Transfer (browse, upload, download, mkdir, rename, delete), ANSI Terminal, and Port Mapping screens backed by `rc-tools` with live host permission enforcement.
 - **Android Host Mode & Multi-Language UI**: Screen capture encoding (`MediaProjection` + `HostScreenEncoder`) and input injection (`AccessibilityService`) for sharing the Android screen with live host capability reporting, plus System / English / Simplified Chinese / Traditional Chinese localization.
 
@@ -59,7 +59,7 @@ Powered by [**TokenBoom/rabbitcontrol-core**](https://github.com/TokenBoom/rabbi
 RabbitControl Android splits responsibilities cleanly between Kotlin/Compose and Rust:
 
 - **Kotlin / Jetpack Compose (`app/`)**: UI, navigation, lifecycle, `MediaCodec` surface management, `MotionEvent` gesture handling, and Android system services.
-- **Rust JNI Bridge (`native/`)**: Wraps [`TokenBoom/rabbitcontrol-core`](https://github.com/TokenBoom/rabbitcontrol-core) (`rc-client-core`, `rc-session`, `rc-pipeline`, `rc-input`, `rc-audio`, `rc-tools`, etc.) and exposes NDK media/audio and session APIs to Kotlin.
+- **Native Rust / JNI Core ([`TokenBoom/rabbitcontrol-android-media`](https://github.com/TokenBoom/rabbitcontrol-android-media) + [`TokenBoom/rabbitcontrol-core`](https://github.com/TokenBoom/rabbitcontrol-core))**: Maintained in a dedicated repository and distributed as a prebuilt `librabbitcontrol_android-arm64-v8a.so` alongside [`TokenBoom/rabbitcontrol-core`](https://github.com/TokenBoom/rabbitcontrol-core) GitHub Releases (verified via ECDSA P-256 + SHA-256 + 16 KB ELF alignment).
 
 | Path | Responsibility |
 | --- | --- |
@@ -69,11 +69,12 @@ RabbitControl Android splits responsibilities cleanly between Kotlin/Compose and
 | [`NativeVideoStageView.kt`](app/src/main/java/com/rabbitcontrol/android/core/video/NativeVideoStageView.kt) | `SurfaceView` lifecycle and native video rendering stage |
 | [`PrecisionTouchLayer.kt`](app/src/main/java/com/rabbitcontrol/android/core/input/PrecisionTouchLayer.kt) | Touch/trackpad gesture recognition and pointer normalization |
 | [`SessionManager.kt`](app/src/main/java/com/rabbitcontrol/android/core/session/SessionManager.kt) | Session lifecycle, state observation, and foreground service bridge |
-| [`native/src/lib.rs`](native/src/lib.rs) | Rust JNI entrypoints bridging Kotlin and `rabbitcontrol-core` |
+| [`Core.kt`](app/src/main/java/com/rabbitcontrol/android/session/Core.kt) | Kotlin JNI declarations matching `TokenBoom/rabbitcontrol-android-media` |
+| [`scripts/fetch-core-android.sh`](scripts/fetch-core-android.sh) | Fetches & verifies prebuilt `arm64-v8a` native core into `vendor/jniLibs/` |
 | [`docs/architecture.md`](docs/architecture.md) | Detailed architecture notes and integration design |
 | [`docs/ui-design.md`](docs/ui-design.md) | UI design specification, theme tokens, and gesture rules |
-| [`docs/core-dynamic-update.md`](docs/core-dynamic-update.md) | Core hot-update architecture, signing, and `core-v*` release guide |
-| [`CHANGELOG.md`](CHANGELOG.md) | Release history for APK (`v*`) and core (`core-v*`) updates ([中文](CHANGELOG_zh.md)) |
+| [`docs/core-dynamic-update.md`](docs/core-dynamic-update.md) | Core hot-update architecture, cross-repo ABI/JNI workflow, and signing |
+| [`CHANGELOG.md`](CHANGELOG.md) | Release history for APK (`v*`) and core updates ([中文](CHANGELOG_zh.md)) |
 
 ---
 
@@ -83,37 +84,34 @@ RabbitControl Android splits responsibilities cleanly between Kotlin/Compose and
 
 - **JDK 17**
 - **Android SDK Platform 36** & **Build Tools 36.0.0**
-- **Android NDK 28.2.13676358**
-- **Rust (stable)** with `aarch64-linux-android` target
-- **cargo-ndk** (`4.1.2`)
+- **`curl`**, **`openssl`**, and **`python3`** (for [`scripts/fetch-core-android.sh`](scripts/fetch-core-android.sh))
 - Target device or emulator running **Android 10+ (API 29+)** on **`arm64-v8a`**
 
 ### Setup & Build
 
-`native/Cargo.toml` references `rabbitcontrol-core` via a local path dependency (`../rabbitcontrol-core/crates/*`). Clone [`TokenBoom/rabbitcontrol-core`](https://github.com/TokenBoom/rabbitcontrol-core) into the root of this repository before building:
+This repository no longer compiles Rust locally. Run [`scripts/fetch-core-android.sh`](scripts/fetch-core-android.sh) to fetch and verify the prebuilt `librabbitcontrol_android.so` into `vendor/jniLibs/arm64-v8a/` before building:
 
 ```sh
-# 1. Clone the core engine into ./rabbitcontrol-core
-git clone https://github.com/TokenBoom/rabbitcontrol-core.git
+# 1. Fetch and verify the latest prebuilt native core from TokenBoom/rabbitcontrol-core Releases
+./scripts/fetch-core-android.sh
 
-# 2. Install the Rust Android target and cargo-ndk
-rustup target add aarch64-linux-android
-cargo install cargo-ndk --version 4.1.2 --locked
-
-# 3. Configure ANDROID_HOME or local.properties, then build the debug APK
+# 2. Configure ANDROID_HOME or local.properties, then build the debug APK
 ./gradlew :app:assembleDebug
 
-# 4. Install on a connected arm64 device or emulator
+# 3. Install on a connected arm64 device or emulator
 adb install -r app/build/outputs/apk/debug/app-debug.apk
+```
+
+For local Rust + Kotlin co-development against [`TokenBoom/rabbitcontrol-android-media`](https://github.com/TokenBoom/rabbitcontrol-android-media), you can override the `.so` path without cutting a release:
+
+```sh
+RC_LOCAL_ANDROID_SO=/path/to/librabbitcontrol_android.so ./scripts/fetch-core-android.sh
 ```
 
 ### Tests
 
 ```sh
-# Run Rust native unit tests (input encoding, fingerprint validation, etc.)
-cargo test --locked --manifest-path native/Cargo.toml
-
-# Run Android unit tests
+# Run Android unit tests (Rust JNI tests live in TokenBoom/rabbitcontrol-android-media)
 ./gradlew :app:testDebugUnitTest
 ```
 
@@ -122,6 +120,7 @@ cargo test --locked --manifest-path native/Cargo.toml
 ## Related Projects
 
 - [**TokenBoom/rabbitcontrol-core**](https://github.com/TokenBoom/rabbitcontrol-core) — Cross-platform Rust core engine (protocol, QUIC/mTLS transport, scheduler, media pipeline, session state machine, and tools).
+- [**TokenBoom/rabbitcontrol-android-media**](https://github.com/TokenBoom/rabbitcontrol-android-media) — Android NDK media codec / audio / JNI bridge crate building `librabbitcontrol_android-arm64-v8a.so`.
 
 ---
 

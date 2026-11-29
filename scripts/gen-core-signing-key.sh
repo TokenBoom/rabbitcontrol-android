@@ -28,7 +28,7 @@ Public key (Base64 SPKI):
   $PUB_B64
 
 Next steps:
-  1. Add the entire contents of $PRIVATE_KEY to GitHub Repository Secrets as:
+  1. Add the entire contents of $PRIVATE_KEY to GitHub Organization Secrets (TokenBoom) as:
      CORE_SIGNING_PRIVATE_KEY_PEM
   2. Commit $PUBLIC_KEY so Gradle embeds it into BuildConfig.CORE_SIGNING_PUBLIC_KEY_B64.
   3. Back up $PRIVATE_KEY securely offline, then remove it from the working tree if desired.

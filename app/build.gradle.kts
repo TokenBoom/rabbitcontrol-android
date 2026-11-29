@@ -1,4 +1,4 @@
-import java.time.Instant
+import groovy.json.JsonSlurper
 import java.util.Properties
 
 plugins {
@@ -17,17 +17,13 @@ fun signingProp(envKey: String, propKey: String): String? =
     System.getenv(envKey)?.takeIf { it.isNotBlank() }
         ?: keystoreProps.getProperty(propKey)?.takeIf { it.isNotBlank() }
 
-fun runGitInCore(vararg args: String): String? {
-    val coreDir = rootProject.file("rabbitcontrol-core")
-    if (!coreDir.isDirectory) return null
-    return try {
-        val proc = ProcessBuilder(listOf("git", "-C", coreDir.absolutePath) + args)
-            .redirectErrorStream(true)
-            .start()
-        val out = proc.inputStream.bufferedReader().readText().trim()
-        if (proc.waitFor() == 0 && out.isNotBlank()) out else null
-    } catch (_: Exception) {
-        null
+@Suppress("UNCHECKED_CAST")
+val vendorCoreManifest: Map<String, Any?> = run {
+    val manifestFile = rootProject.file("vendor/core-manifest.json")
+    if (!manifestFile.isFile) {
+        emptyMap()
+    } else {
+        runCatching { JsonSlurper().parse(manifestFile) as? Map<String, Any?> }.getOrNull() ?: emptyMap()
     }
 }
 
@@ -52,28 +48,26 @@ fun escapeBuildConfigString(value: String): String =
     value.replace("\\", "\\\\").replace("\"", "\\\"")
 
 val coreAbiVersion = 2
+val manifestCoreVersion = (vendorCoreManifest["coreVersion"] as? String)?.takeIf { it.isNotBlank() }
+val manifestCoreGitSha = (vendorCoreManifest["coreGitSha"] as? String)?.takeIf { it.isNotBlank() }
+val manifestAbiVersion = (vendorCoreManifest["abiVersion"] as? Number)?.toInt()
+
 val bundledCoreVersion = ((project.findProperty("coreVersion") as String?)?.takeIf { it.isNotBlank() }
     ?: System.getenv("RC_CORE_VERSION")?.takeIf { it.isNotBlank() }
-    ?: runGitInCore("describe", "--tags", "--abbrev=0")
+    ?: manifestCoreVersion
     ?: "0.2.12")
     .trim()
     .removePrefix("v")
     .removePrefix("V")
 val bundledCoreGitSha = (project.findProperty("coreGitSha") as String?)?.takeIf { it.isNotBlank() }
     ?: System.getenv("RC_CORE_GIT_SHA")?.takeIf { it.isNotBlank() }
-    ?: runGitInCore("rev-parse", "--short", "HEAD")
+    ?: manifestCoreGitSha
     ?: "unknown"
-val explicitCoreVersion = ((project.findProperty("coreVersion") as String?)?.takeIf { it.isNotBlank() }
-    ?: System.getenv("RC_CORE_VERSION")?.takeIf { it.isNotBlank() })
-    ?.trim()
-    ?.removePrefix("v")
-    ?.removePrefix("V")
 val coreSigningPublicKeyB64 = readPublicKeyB64()
 
 android {
     namespace = "com.rabbitcontrol.android"
     compileSdk = 36
-    ndkVersion = "28.2.13676358"
 
     defaultConfig {
         applicationId = "com.rabbitcontrol.android"
@@ -180,33 +174,24 @@ dependencies {
     testImplementation("org.json:json:20240303")
 }
 
-// Cargo resolves the checked-out core using local path dependencies. Both APK
-// variants use optimized native code so decoder/input measurements are comparable.
-val nativeLibs = layout.buildDirectory.dir("generated/rustJniLibs")
-val ndkDir = androidComponents.sdkComponents.ndkDirectory
-val buildRust by tasks.registering(Exec::class) {
-    workingDir(rootProject.file("native"))
-    inputs.files(fileTree(rootProject.file("native")) {
-        include("Cargo.toml", "Cargo.lock", "build.rs", ".cargo/config.toml", "src/**")
-    }, fileTree(rootProject.file("rabbitcontrol-core")) {
-        include("Cargo.toml", "crates/**/Cargo.toml", "crates/**/src/**", "crates/**/certs/**")
-    })
-    inputs.property("coreAbiVersion", coreAbiVersion)
-    inputs.property("bundledCoreVersion", bundledCoreVersion)
-    inputs.property("bundledCoreGitSha", bundledCoreGitSha)
-    outputs.dir(nativeLibs)
-    doFirst {
-        environment("ANDROID_NDK_HOME", ndkDir.get().asFile.absolutePath)
-        if (!explicitCoreVersion.isNullOrBlank()) {
-            environment("RC_CORE_VERSION", explicitCoreVersion)
-        }
-        val sourceDateEpoch = System.getenv("SOURCE_DATE_EPOCH")?.takeIf { it.isNotBlank() }
-            ?: (Instant.now().epochSecond.toString())
-        environment("SOURCE_DATE_EPOCH", sourceDateEpoch)
-    }
-    commandLine("cargo", "ndk", "-t", "arm64-v8a", "--platform", "29",
-        "-o", nativeLibs.get().asFile.absolutePath, "build", "--locked", "--release")
-}
+val vendorJniLibsDir = rootProject.file("vendor/jniLibs")
+val vendorCoreSoFile = rootProject.file("vendor/jniLibs/arm64-v8a/librabbitcontrol_android.so")
+android.sourceSets["main"].jniLibs.srcDir(vendorJniLibsDir)
 
-android.sourceSets["main"].jniLibs.srcDir(nativeLibs.get().asFile)
-tasks.named("preBuild").configure { dependsOn(buildRust) }
+val verifyVendorCore by tasks.registering {
+    doLast {
+        if (!vendorCoreSoFile.isFile) {
+            throw GradleException(
+                "Missing prebuilt native core at ${vendorCoreSoFile.path}. " +
+                    "Run ./scripts/fetch-core-android.sh (or set RC_LOCAL_ANDROID_SO=/path/to/librabbitcontrol_android.so) first."
+            )
+        }
+        if (manifestAbiVersion != null && manifestAbiVersion != coreAbiVersion) {
+            throw GradleException(
+                "Vendor core ABI mismatch: vendor/core-manifest.json has abiVersion=$manifestAbiVersion, " +
+                    "expected $coreAbiVersion. Re-run ./scripts/fetch-core-android.sh --force."
+            )
+        }
+    }
+}
+tasks.named("preBuild").configure { dependsOn(verifyVendorCore) }

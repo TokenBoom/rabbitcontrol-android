@@ -6,8 +6,10 @@
 
 ## 1. 整体架构
 
-- **APK 基线内核**：正常构建 APK 时，依然会把当前 `rabbitcontrol-core` 编译一份内置到 APK 中，用于离线首次启动和异常回滚兜底。如果安装了更新的 APK 且其内置内核版本 ≥ 本地动态内核版本，App 会自动切换回 APK 内置内核。
-- **动态内核包**：独立发布在 GitHub Releases 的 `core-v*` 标签下（`make_latest: false`，不会干扰旧版 APK 检查 `v*` 整包更新），包含：
+- **原生层跨仓拆分**：原 Rust / NDK / JNI 桥接层现独立维护于 [`TokenBoom/rabbitcontrol-android-media`](https://github.com/TokenBoom/rabbitcontrol-android-media)。当 `TokenBoom/rabbitcontrol-core` 发版时，会自动派发至 `rabbitcontrol-android-media` 编译 16 KB 页对齐的 `librabbitcontrol_android-arm64-v8a.so`、生成 `core-manifest.json` 并用组织私钥签名后回传至 `TokenBoom/rabbitcontrol-core` Release。
+- **APK 基线内核**：构建本仓 APK 前先通过 [`scripts/fetch-core-android.sh`](../scripts/fetch-core-android.sh) 从 `TokenBoom/rabbitcontrol-core` Release 下载预编译 `.so`（校验 ECDSA P-256 签名、`abiVersion`、SHA-256 与 16 KB 页对齐后写入 `vendor/jniLibs/arm64-v8a/`），并将其内置到 APK 中用于离线首次启动和异常回滚兜底。如果安装了更新的 APK 且其内置内核版本 ≥ 本地动态内核版本，App 会自动切换回 APK 内置内核。
+- **动态内核包**：随 `TokenBoom/rabbitcontrol-core` 统一 Release（及历史 `core-v*` 兜底）发布，包含：
+  - `release-manifest.json`（统一多平台清单，索引 `platforms.android.artifacts`）
   - `librabbitcontrol_android-arm64-v8a.so`（强制 16 KB ELF 页对齐）
   - `core-manifest.json`（含 `coreVersion`、`coreGitSha`、`abiVersion`、`minAppVersion`、`sha256`、`sizeBytes`）
   - `core-manifest.json.sig`（ECDSA P-256 `SHA256withECDSA` 离线签名）
@@ -20,47 +22,39 @@
 
 ## 2. 一次性生成 ECDSA P-256 签名密钥
 
-在仓库根目录执行：
+在仓库根目录执行（正常轮换仅当需要更换签名密钥对时执行；`build-core-manifest.sh` 已随原生层迁至 `TokenBoom/rabbitcontrol-android-media`）：
 
 ```bash
-chmod +x scripts/gen-core-signing-key.sh scripts/build-core-manifest.sh
+chmod +x scripts/gen-core-signing-key.sh
 ./scripts/gen-core-signing-key.sh
 ```
 
 脚本会生成：
-1. `core-signing-private.pem`（已被 `.gitignore` 忽略，**切勿提交到仓库**）：完整内容粘贴到 GitHub Repo Settings → Secrets and variables → Actions → **`CORE_SIGNING_PRIVATE_KEY_PEM`**。
+1. `core-signing-private.pem`（已被 `.gitignore` 忽略，**切勿提交到仓库**）：完整内容配置到 GitHub 组织（`TokenBoom`）的 Settings → Secrets and variables → Actions → Organization secrets → **`CORE_SIGNING_PRIVATE_KEY_PEM`**（授权给 `rabbitcontrol-android` 等相关仓库；GitHub Actions 同样通过 `${{ secrets.CORE_SIGNING_PRIVATE_KEY_PEM }}` 读取，无需再配置同名仓库级 Secret 覆盖）。
 2. `app/core-signing-public.pem`：**提交到仓库**，Gradle 会在构建时自动读取并注入 `BuildConfig.CORE_SIGNING_PUBLIC_KEY_B64`。
 
 > 也可通过 GitHub Secret `CORE_SIGNING_PUBLIC_KEY_B64` 或 `-PcoreSigningPublicKey=...` 覆盖公钥。如果公钥为空，App 会拒绝安装任何在线内核（fail-closed）。
 
 ---
 
-## 3. 如何发布新版内核（无需发新版 APK）
+## 3. 如何发布与拉取新版内核
 
-发版前建议先在 [CHANGELOG_zh.md](../CHANGELOG_zh.md) 与 [CHANGELOG.md](../CHANGELOG.md) 中补充对应版本章节（如 `## [core-v0.1.24] - YYYY-MM-DD`），CI 会自动提取并生成中英文 GitHub Release 说明以及 `core-manifest.json` 中的更新日志；若未填写，则自动降级为手动参数、附注 Tag 说明或 GitHub 自动生成。
-
-### 方式 A：GitHub Actions 手动触发
-在 `rabbitcontrol-android` 仓库的 Actions → **Release Core Native Runtime** → Run workflow：
-- `core_ref`：填写 `rabbitcontrol-core` 的 tag / 分支 / SHA（如 `v0.1.19`）
-- `core_version`：可选覆盖版本号（留空则自动取 `core_ref` 的 tag）
-- `abi_version`：当前为 `1`（仅当修改了 `Core.kt` JNI 接口或跨端 JSON 契约时才递增）
-
-### 方式 B：推送 `core-v*` Tag
-```bash
-git tag core-v0.1.19
-git push origin core-v0.1.19
-```
-
-### 方式 C：从 `rabbitcontrol-core` 仓库发版联动触发
-`release-core.yml` 已监听 `repository_dispatch` 事件 `rabbitcontrol-core-release`，`rabbitcontrol-core` 发版流水线可通过 PAT 发送 `client_payload`（`core_ref`、`core_version`、`abi_version`、`min_app_version`、`release_notes`）自动触发发布。
+- **统一发版主链路（`TokenBoom/rabbitcontrol-core` → `TokenBoom/rabbitcontrol-android-media`）**：
+  1. 在 [`TokenBoom/rabbitcontrol-core`](https://github.com/TokenBoom/rabbitcontrol-core) 打 `v*` Tag 或触发发布工作流；
+  2. `core` 流水线派发至 [`TokenBoom/rabbitcontrol-android-media`](https://github.com/TokenBoom/rabbitcontrol-android-media) 编译 `arm64-v8a` `.so`、生成 `core-manifest.json` 并使用组织级 `CORE_SIGNING_PRIVATE_KEY_PEM` 签名，回传产物至 `rabbitcontrol-core` Release；
+  3. Android 端（[CoreUpdateManager.kt](../app/src/main/java/com/rabbitcontrol/android/core/update/CoreUpdateManager.kt)）优先从 `https://github.com/TokenBoom/rabbitcontrol-core/releases/latest/download/release-manifest.json` 获取更新；
+  4. 构建 Android APK 时执行 `./scripts/fetch-core-android.sh` 拉取预编译 `.so`（支持 `RC_CORE_TAG=v0.2.12` 指定版本或 `RC_LOCAL_ANDROID_SO=/path/to/librabbitcontrol_android.so` 本地联调覆盖）。
 
 ---
 
-## 4. ABI 版本升级约定
+## 4. 跨仓 JNI 签名与 ABI 版本升级流程
 
-- `CORE_ABI_VERSION` 同时定义在 [native/src/lib.rs](../native/src/lib.rs) 与 [app/build.gradle.kts](../app/build.gradle.kts)。
-- **仅修复/优化 `rabbitcontrol-core` 或 Rust 运行时内部逻辑**：保持 `abi_version = 1` 不变，旧版 App 可直接下载生效。
-- **修改了 [Core.kt](../app/src/main/java/com/rabbitcontrol/android/session/Core.kt) 的 JNI 签名或改变了 Kotlin 侧依赖的 JSON 结构**：必须递增 `CORE_ABI_VERSION`（如 `1 -> 2`），并在新内核的 `abi_version` 中声明为 `2`。旧版 App 会继续匹配最新的 ABI v1 内核，同时提示用户「另有更新内核，需升级 App 后可用」。
+- `CORE_ABI_VERSION` 同时定义在 `TokenBoom/rabbitcontrol-android-media` 的 `src/lib.rs` 与本仓 [app/build.gradle.kts](../app/build.gradle.kts)（当前为 `2`）。
+- **仅修复/优化 `rabbitcontrol-core` 或 `rabbitcontrol-android-media` 内部逻辑**：保持 `CORE_ABI_VERSION` 不变，旧版 App 可直接热更新下载生效，本仓重新运行 `./scripts/fetch-core-android.sh --force` 即可集成最新内核。
+- **修改了 [Core.kt](../app/src/main/java/com/rabbitcontrol/android/session/Core.kt) 的 JNI 签名或改变了 Kotlin 侧依赖的 JSON 结构**：
+  1. 在 `TokenBoom/rabbitcontrol-android-media` 同步修改 JNI 接口并递增 `CORE_ABI_VERSION`（例如 `2 -> 3`），发版产出对应 `abiVersion = 3` 的预编译 `.so`；
+  2. 在本仓同步更新 [Core.kt](../app/src/main/java/com/rabbitcontrol/android/session/Core.kt)、递增 [app/build.gradle.kts](../app/build.gradle.kts) 中的 `coreAbiVersion`（与 [scripts/fetch-core-android.sh](../scripts/fetch-core-android.sh) 默认或传参期望值一致），拉取新产物验证后发布新版 APK。
+  3. 旧版 App 会继续忽略高于自身 `CORE_ABI_VERSION` 的内核并提示用户升级 App，避免不兼容崩溃。
 
 ---
 
@@ -69,9 +63,9 @@ git push origin core-v0.1.19
 1. **16 KB 页对齐检查**：
    ```bash
    "$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/"*"/bin/llvm-readelf" -l \
-     app/build/generated/rustJniLibs/arm64-v8a/librabbitcontrol_android.so | grep -E "LOAD|Align"
+     vendor/jniLibs/arm64-v8a/librabbitcontrol_android.so | grep -E "LOAD|Align"
    ```
-   确认所有 `LOAD` 段对齐均为 `0x4000`。
+   确认所有 `LOAD` 段对齐均为 `0x4000`（或 `0x10000`）。
 2. **功能自检**：
    - 在真机「我的 → 内核更新」或「关于我们 → 内核版本」检查更新并手动下载，确认弹窗提示「立即重启生效 / 下次启动生效」；
    - 重启后确认来源标签从 `内置` 变为 `已热更新`，且远控会话/投屏功能正常；

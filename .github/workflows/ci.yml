@@ -17,12 +17,10 @@ jobs:
       - name: Verify spec-lock integrity
         run: python3 scripts/verify-spec-lock.py
 
-      - name: Checkout rabbitcontrol-core
-        uses: actions/checkout@v4
-        with:
-          repository: TokenBoom/rabbitcontrol-core
-          ref: main
-          path: rabbitcontrol-core
+      - name: Fetch prebuilt Android core
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./scripts/fetch-core-android.sh --force
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -30,27 +28,11 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Set up Rust
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-linux-android
-
-      - name: Cache Rust dependencies
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: native
-
-      - name: Run Rust unit tests
-        run: cargo test --locked --manifest-path native/Cargo.toml
-
-      - name: Install Android SDK & NDK packages
+      - name: Install Android SDK packages
         run: |
           SDKMANAGER=$(ls -d "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager | head -n 1)
           yes | "$SDKMANAGER" --licenses > /dev/null || true
-          "$SDKMANAGER" "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358"
-
-      - name: Install cargo-ndk
-        run: cargo install cargo-ndk --version 4.1.2 --locked
+          "$SDKMANAGER" "platforms;android-36" "build-tools;36.0.0"
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4

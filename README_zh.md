@@ -41,14 +41,14 @@
 ## 主要功能
 
 - **平板端自适应大屏布局**：基于窗口宽度断点（`Compact` / `Medium` / `Expanded`）自动切换左侧 `NavigationRail`、设备与设置常驻双栏、远程协助左右分栏、文件传输 60/40 分栏与可折叠会话栏终端、居中自适应弹窗与就近服务器下拉气泡，并针对平板优化了远程桌面方向、控制面板抽屉与虚拟键盘尺寸。
-- **服务器发现与安全热更新**：支持连接自建 RabbitControl 服务端（默认 API 端口 `21118`）、核对 64 位 SHA-256 CA 指纹，并支持 `rabbitcontrol-core` 独立热更新（ECDSA P-256 离线签名校验、16 KB 页对齐与崩溃自动回滚）。
+- **服务器发现与安全热更新**：支持连接自建 RabbitControl 服务端（默认 API 端口 `21118`）、核对 64 位 SHA-256 CA 指纹，并支持 `rabbitcontrol-core` 统一 Release 通道独立热更新（ECDSA P-256 离线签名、SHA-256、16 KB 页对齐与崩溃自动回滚）。
 - **账号与设备管理**：支持 RabbitControl 账号登录、查看已绑定设备列表、按在线状态筛选、移除设备、查看设备详情以及发送远程开机（Wake-on-LAN）指令。
 - **连接策略与网络自适应**：支持「自动 / 仅 P2P / TCP 中继」连接模式配置与会中一键切换重连、SOCKS5 / HTTP 出站代理、UPnP / NAT-PMP 端口映射状态探测，以及基于系统网络切换回调的快速链路恢复。
 - **低延迟远程桌面**：
-  - 基于 Android `MediaCodec` / `SurfaceView` 的 H.264 / HEVC / AV1 视频解码与低延迟音频播放，支持硬解/软解热切换、HUD 实时编码监控与高刷满帧建议。
-  - 支持多显示器切换及虚拟显示器创建（含常用预设、匹配本机比例、HiDPI 2x）与销毁。
-  - 精准触控层（`PrecisionTouchLayer`），支持轻点左键、长按右键、单指拖动、双指滚动、触控板/直触模式、全功能虚拟键盘与可定制按键映射浮层。
-- **防窥隐私与端到端加密**：支持防窥隐私幕布（关闭 / 防窥 / 黑屏）、对方系统静音控制（断开自动恢复）；凭据使用 Android Keystore 加密存储，支持查看并复制 mTLS 对端设备证书 SHA-256 指纹。
+  - 基于 Android `MediaCodec` / `SurfaceView` 的 H.264 / HEVC / AV1 视频解码与低延迟音频播放，支持硬解/软解热切换、HUD 实时编码监控、自动码率协商与高刷满帧建议。
+  - 支持多显示器切换、保持原分辨率切换帧率 `(0, 0, fps)` 及虚拟显示器创建（含常用预设、匹配本机比例、HiDPI 逻辑显示 / 2x）与销毁。
+  - 精准触控层（`PrecisionTouchLayer`），支持轻点左键、长按右键、单指拖动、像素级平滑双指滚动（`MouseWheelPixel`）、触控板/直触模式、全功能虚拟键盘与可定制按键映射浮层。
+- **应用锁、防窥隐私与端到端加密**：支持客户端应用锁（4–6 位 PIN 与生物识别快捷解锁）、防窥隐私幕布（关闭 / 防窥 / 黑屏）、对方系统静音控制（断开自动恢复）；凭据使用 Android Keystore 加密存储，支持查看并复制 mTLS 对端设备证书 SHA-256 指纹。
 - **远程工具箱**：内置文件传输（浏览、上传、下载、新建目录、重命名、确认删除）、ANSI 远程终端与端口映射页面，并实时遵循被控端权限策略。
 - **Android 被控端与多语言界面**：支持通过 `MediaProjection` + 无障碍服务分享控制本机屏幕及实时上报远控开关状态，支持跟随系统 / 简体中文 / 繁體中文 / English 实时切换。
 
@@ -59,7 +59,7 @@
 RabbitControl Android 将界面交互与核心协议清晰分层：
 
 - **Kotlin / Jetpack Compose (`app/`)**：负责 UI 展示、页面导航、生命周期管理、`MediaCodec` 渲染表面、`MotionEvent` 手势识别与系统服务集成。
-- **Rust JNI 桥接层 (`native/`)**：封装 [`TokenBoom/rabbitcontrol-core`](https://github.com/TokenBoom/rabbitcontrol-core)（`rc-client-core`、`rc-session`、`rc-pipeline`、`rc-input`、`rc-audio`、`rc-tools` 等），并向 Kotlin 提供 NDK 媒体/音频与会话接口。
+- **原生 Rust / JNI 内核（[`TokenBoom/rabbitcontrol-android-media`](https://github.com/TokenBoom/rabbitcontrol-android-media) + [`TokenBoom/rabbitcontrol-core`](https://github.com/TokenBoom/rabbitcontrol-core)）**：独立维护并在 `TokenBoom/rabbitcontrol-core` GitHub Release 中统一发布预编译 `librabbitcontrol_android-arm64-v8a.so`（构建时经 ECDSA P-256 验签、SHA-256 与 16 KB ELF 页对齐校验后落盘至 `vendor/jniLibs/`）。
 
 | 路径 | 职责 |
 | --- | --- |
@@ -69,11 +69,12 @@ RabbitControl Android 将界面交互与核心协议清晰分层：
 | [`NativeVideoStageView.kt`](app/src/main/java/com/rabbitcontrol/android/core/video/NativeVideoStageView.kt) | `SurfaceView` 生命周期与原生视频渲染舞台 |
 | [`PrecisionTouchLayer.kt`](app/src/main/java/com/rabbitcontrol/android/core/input/PrecisionTouchLayer.kt) | 触控/触控板手势识别与坐标归一化 |
 | [`SessionManager.kt`](app/src/main/java/com/rabbitcontrol/android/core/session/SessionManager.kt) | 会话生命周期、状态订阅与前台服务桥接 |
-| [`native/src/lib.rs`](native/src/lib.rs) | 连接 Kotlin 与 `rabbitcontrol-core` 的 Rust JNI 入口 |
+| [`Core.kt`](app/src/main/java/com/rabbitcontrol/android/session/Core.kt) | 与 `TokenBoom/rabbitcontrol-android-media` 对齐的 Kotlin JNI 声明 |
+| [`scripts/fetch-core-android.sh`](scripts/fetch-core-android.sh) | 拉取并验签预编译 `arm64-v8a` 原生内核至 `vendor/jniLibs/` |
 | [`docs/architecture.md`](docs/architecture.md) | 架构设计与端到端集成说明 |
 | [`docs/ui-design.md`](docs/ui-design.md) | 界面视觉规范、主题 Token 与手势规则 |
-| [`docs/core-dynamic-update.md`](docs/core-dynamic-update.md) | `rabbitcontrol-core` 动态热更新、ECDSA 签名与发版指南 |
-| [`CHANGELOG_zh.md`](CHANGELOG_zh.md) | APK（`v*`）与内核（`core-v*`）版本更新日志（[English](CHANGELOG.md)） |
+| [`docs/core-dynamic-update.md`](docs/core-dynamic-update.md) | `rabbitcontrol-core` 动态热更新、跨仓 ABI/JNI 升级与验签指南 |
+| [`CHANGELOG_zh.md`](CHANGELOG_zh.md) | APK（`v*`）与内核版本更新日志（[English](CHANGELOG.md)） |
 
 ---
 
@@ -83,37 +84,34 @@ RabbitControl Android 将界面交互与核心协议清晰分层：
 
 - **JDK 17**
 - **Android SDK Platform 36** 与 **Build Tools 36.0.0**
-- **Android NDK 28.2.13676358**
-- **Rust (stable)** 及 `aarch64-linux-android` 编译目标
-- **cargo-ndk** (`4.1.2`)
+- **`curl`**、**`openssl`** 与 **`python3`**（用于运行 [`scripts/fetch-core-android.sh`](scripts/fetch-core-android.sh)）
 - **Android 10+ (API 29+)** 的 **`arm64-v8a`** 真机或模拟器
 
-### 拉取内核并构建
+### 拉取预编译内核并构建
 
-`native/Cargo.toml` 通过本地路径依赖（`../rabbitcontrol-core/crates/*`）引用内核。构建前请先将 [`TokenBoom/rabbitcontrol-core`](https://github.com/TokenBoom/rabbitcontrol-core) 克隆到本仓库根目录的 `rabbitcontrol-core/`：
+本仓库不再在本地编译 Rust / NDK 代码。构建前先运行 [`scripts/fetch-core-android.sh`](scripts/fetch-core-android.sh) 拉取并校验最新的预编译 `librabbitcontrol_android.so` 至 `vendor/jniLibs/arm64-v8a/`：
 
 ```sh
-# 1. 克隆核心引擎仓库到 ./rabbitcontrol-core
-git clone https://github.com/TokenBoom/rabbitcontrol-core.git
+# 1. 从 TokenBoom/rabbitcontrol-core Releases 拉取并验签最新预编译原生内核
+./scripts/fetch-core-android.sh
 
-# 2. 安装 Rust Android 目标平台与 cargo-ndk
-rustup target add aarch64-linux-android
-cargo install cargo-ndk --version 4.1.2 --locked
-
-# 3. 配置 ANDROID_HOME 或 local.properties 后构建 Debug APK
+# 2. 配置 ANDROID_HOME 或 local.properties 后构建 Debug APK
 ./gradlew :app:assembleDebug
 
-# 4. 安装到已连接的 arm64 设备或模拟器
+# 3. 安装到已连接的 arm64 设备或模拟器
 adb install -r app/build/outputs/apk/debug/app-debug.apk
+```
+
+如需同时修改 [`TokenBoom/rabbitcontrol-android-media`](https://github.com/TokenBoom/rabbitcontrol-android-media) 与 Kotlin 代码做本地联调，可通过环境变量直接覆盖本地编译好的 `.so`：
+
+```sh
+RC_LOCAL_ANDROID_SO=/path/to/librabbitcontrol_android.so ./scripts/fetch-core-android.sh
 ```
 
 ### 运行测试
 
 ```sh
-# 运行 Rust 原生单元测试（输入编码、指纹格式校验等）
-cargo test --locked --manifest-path native/Cargo.toml
-
-# 运行 Android 单元测试
+# 运行 Android 单元测试（原生 Rust/JNI 单元测试已迁移至 TokenBoom/rabbitcontrol-android-media）
 ./gradlew :app:testDebugUnitTest
 ```
 
@@ -122,6 +120,7 @@ cargo test --locked --manifest-path native/Cargo.toml
 ## 相关项目
 
 - [**TokenBoom/rabbitcontrol-core**](https://github.com/TokenBoom/rabbitcontrol-core) — RabbitControl 跨平台 Rust 核心引擎（共享协议、QUIC/mTLS 传输、调度器、媒体管线、会话状态机与工具引擎）。
+- [**TokenBoom/rabbitcontrol-android-media**](https://github.com/TokenBoom/rabbitcontrol-android-media) — Android NDK 媒体解码/音频与 JNI 桥接层仓库（负责构建 `librabbitcontrol_android-arm64-v8a.so`）。
 
 ---
 
