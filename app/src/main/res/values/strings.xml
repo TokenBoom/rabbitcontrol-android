@@ -845,6 +845,8 @@
 
     <string name="cp_video_codec">Video Codec</string>
     <string name="cp_codec_unsupported_hint">Disabled codecs are unsupported by the remote host or local device</string>
+    <string name="cp_codec_requires_hw_decode">%1$s requires hardware decoding; enable Hardware Decode first</string>
+    <string name="cp_codec_session_unsupported">Current session does not support %1$s</string>
     <string name="cp_decode_mode">Decode Mode</string>
     <string name="cp_decode_hw">Hardware Decode</string>
     <string name="cp_decode_sw">Software Decode</string>

@@ -845,6 +845,8 @@
 
     <string name="cp_video_codec">视频编码格式</string>
     <string name="cp_codec_unsupported_hint">置灰选项表示远端主机或本机暂不支持该编码</string>
+    <string name="cp_codec_requires_hw_decode">切换 %1$s 需要硬件解码，请先开启硬件解码</string>
+    <string name="cp_codec_session_unsupported">当前会话暂不支持 %1$s 编码</string>
     <string name="cp_decode_mode">解码方式</string>
     <string name="cp_decode_hw">硬解（硬件加速）</string>
     <string name="cp_decode_sw">软解（CPU 解码）</string>

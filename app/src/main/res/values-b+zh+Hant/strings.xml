@@ -845,6 +845,8 @@
 
     <string name="cp_video_codec">視訊編碼格式</string>
     <string name="cp_codec_unsupported_hint">反灰選項表示遠端主機或本機目前不支援該編碼</string>
+    <string name="cp_codec_requires_hw_decode">切換 %1$s 需要硬體解碼，請先開啟硬體解碼</string>
+    <string name="cp_codec_session_unsupported">目前工作階段暫不支援 %1$s 編碼</string>
     <string name="cp_decode_mode">解碼方式</string>
     <string name="cp_decode_hw">硬解（硬體加速）</string>
     <string name="cp_decode_sw">軟解（CPU 解碼）</string>

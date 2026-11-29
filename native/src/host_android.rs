@@ -372,8 +372,11 @@ impl InputInjector for AndroidInputInjector {
 mod tests {
     use super::*;
 
+    static TEST_QUEUE_LOCK: Mutex<()> = Mutex::new(());
+
     #[test]
     fn host_capture_and_passthrough_encode_roundtrip() {
+        let _guard = TEST_QUEUE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         reset_host_queues();
         let cfg = PipelineConfig {
             resolution: Resolution::new(1080, 2400),
@@ -415,6 +418,7 @@ mod tests {
 
     #[test]
     fn host_input_injector_enqueues_events() {
+        let _guard = TEST_QUEUE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         reset_host_queues();
         let mut inj = AndroidInputInjector;
         inj.inject(&[
@@ -443,6 +447,7 @@ mod tests {
 
     #[test]
     fn host_input_injector_maps_mouse_wheel_pixel_events() {
+        let _guard = TEST_QUEUE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         reset_host_queues();
         let mut inj = AndroidInputInjector;
         inj.inject(&[

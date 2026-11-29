@@ -458,6 +458,36 @@ class SessionManager(
     fun setCodec(codec: String) {
         val normalized = codec.trim().lowercase()
         if (normalized.isEmpty()) return
+        val displayLabel = when (normalized) {
+            "hevc" -> "HEVC"
+            "av1" -> "AV1"
+            else -> "H.264"
+        }
+        val cur = _state.value
+        val preferHw = prefsStore.state.value.preferHardwareDecode
+        if ((normalized == "hevc" || normalized == "av1") && !preferHw) {
+            Log.w("RC_DIAG", "setCodec($normalized) blocked: hardware decode disabled")
+            RabbitToast.info(
+                AppStrings.get(
+                    R.string.cp_codec_requires_hw_decode,
+                    "切换 $displayLabel 需要硬件解码，请先开启硬件解码",
+                    displayLabel,
+                ),
+            )
+            return
+        }
+        val dc = cur.displayConfig
+        if (normalized == "hevc" && dc != null && !dc.clientSupportsHevc) {
+            Log.w("RC_DIAG", "setCodec(hevc) blocked: session clientSupportsHevc=false")
+            RabbitToast.info(
+                AppStrings.get(
+                    R.string.cp_codec_session_unsupported,
+                    "当前会话暂不支持 $displayLabel 编码",
+                    displayLabel,
+                ),
+            )
+            return
+        }
         Log.i("RC_DIAG", "setCodec codec=$normalized")
         Core.sendSessionCommand(
             JSONObject().put("type", "set_codec").put("codec", normalized).toString(),

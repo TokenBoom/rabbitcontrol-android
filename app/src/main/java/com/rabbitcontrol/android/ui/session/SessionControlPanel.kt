@@ -1054,8 +1054,12 @@ private fun DisplayTabBody(
             }
             val localSupported = when (codecId) {
                 "h264" -> true
-                "hevc" -> dc?.clientSupportsHevc == true || localCodecSupport["hevc"]?.hasHardware == true
-                "av1" -> localCodecSupport["av1"]?.hasHardware == true
+                "hevc" -> if (dc != null) {
+                    dc.clientSupportsHevc && prefs.preferHardwareDecode
+                } else {
+                    prefs.preferHardwareDecode && localCodecSupport["hevc"]?.hasHardware == true
+                }
+                "av1" -> prefs.preferHardwareDecode && localCodecSupport["av1"]?.hasHardware == true
                 else -> false
             }
             val enabled = (hostSupported && localSupported) || (activeCodecId == codecId)
