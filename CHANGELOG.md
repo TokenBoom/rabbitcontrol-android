@@ -14,6 +14,21 @@ All notable user-facing changes to **RabbitControl Android** are documented in t
 
 ---
 
+## [v0.2.7] - 2026-11-29
+
+This release upgrades the bundled core engine to `rabbitcontrol-core v0.2.15`, aligns client auto bitrate tiers and `14 Mbps` default startup, adds closed-loop rate control to the Android Host screen encoder, and bumps the APK version to `0.2.7`.
+
+### Changed
+- **Bundled Core v0.2.15 (`27e3c4c`, `CORE_ABI_VERSION = 2`)**:
+  - Upgraded the prebuilt `librabbitcontrol_android-arm64-v8a.so` baseline to `v0.2.15` (incorporating `v0.2.14` and `v0.2.15`), bringing `RealtimeCc`, `AckFrequencyConfig` + DPLPMTUD (`mtu = 1280+`), FEC repair packet support (`FrameAssembler::with_fec`), a `750M px/s` HEVC encoder budget, and UDP P2P bitrate-cap & IDR de-duplication fixes.
+- **Auto Bitrate Alignment & 14 Mbps Default Startup**:
+  - Aligned `recommendedAutoBitrateBps` tiers to `10M / 14M / 16M / 24M / 36M` and standardized `14 Mbps` (`DEFAULT_AUTO_START_BITRATE_BPS`) as the default `"auto"` starting bitrate across `SessionManager`, `HostManager`, and `HostScreenEncoder`.
+- **Android Host Closed-Loop Bitrate Control**:
+  - Added `HostBitrateController` to `HostScreenEncoder` to converge peak overshoot (> `1.35× ceiling`) back within budget and step bitrate down during static/low-motion windows, with instant recovery on motion bursts or IDR requests.
+- **Version Bump**: Bumped release version to `0.2.7` (`versionCode = 9`).
+
+---
+
 ## [v0.2.6] - 2026-11-29
 
 This release bundles `rabbitcontrol-core v0.2.12`, decouples the native Rust/NDK/JNI layer into `TokenBoom/rabbitcontrol-android-media` with verified prebuilt `.so` fetching, adds HiDPI / original-resolution refresh switching / auto bitrate / pixel-level smooth scrolling alignment, and fixes cold-start HEVC switching.

@@ -14,6 +14,21 @@
 
 ---
 
+## [v0.2.7] - 2026-11-29
+
+本次更新将内置预编译内核升级至 `rabbitcontrol-core v0.2.15`，对齐自动推荐码率档位与 `14 Mbps` 默认起步值，为 Android 被控端画面编码器引入闭环码率控制，并将客户端版本升级为 `0.2.7`。
+
+### 改进与新增
+- **内置核心升级至 `v0.2.15`（`27e3c4c`，`CORE_ABI_VERSION = 2`）**：
+  - 预编译 `librabbitcontrol_android-arm64-v8a.so` 同步至 `v0.2.15`（涵盖 `v0.2.14` 与 `v0.2.15`），带来 `RealtimeCc` 实时拥塞控制、`AckFrequencyConfig` + DPLPMTUD（`mtu = 1280` 起步探测）、FEC 抗丢包修复、`750M px/s` HEVC 高分高刷预算以及 UDP P2P 带宽上限 / IDR 去重与乱序驱逐修复。
+- **自动码率档位与 `14 Mbps` 默认起步对齐**：
+  - 将 `recommendedAutoBitrateBps` 推荐档位同步为 `10M / 14M / 16M / 24M / 36M`，并统一使用 `DEFAULT_AUTO_START_BITRATE_BPS`（`14 Mbps`）作为 `SessionManager`、`HostManager` 与 `HostScreenEncoder` 默认起步码率。
+- **Android 被控端闭环控码**：
+  - 为 `HostScreenEncoder` 新增 `HostBitrateController`，实现 `> 1.35× ceiling` 峰值回压收敛以及静止/低变动窗口自动降码率，并在大帧运动或 IDR 请求时立即恢复上限。
+- **版本升级**：客户端版本升级为 `0.2.7`（`versionCode = 9`）。
+
+---
+
 ## [v0.2.6] - 2026-11-29
 
 本次更新内置升级至 `rabbitcontrol-core v0.2.12`，完成原生 Rust/NDK/JNI 层独立拆仓至 `TokenBoom/rabbitcontrol-android-media` 并切换为已验签预编译 `.so` 拉取，对齐 HiDPI 逻辑显示、原分辨率高刷切换、自动码率与像素级平滑滚动，并修复冷启动下画质面板切换 HEVC 无响应的问题。
