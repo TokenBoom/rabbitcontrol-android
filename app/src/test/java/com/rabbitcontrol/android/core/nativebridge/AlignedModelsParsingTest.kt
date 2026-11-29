@@ -73,4 +73,65 @@ class AlignedModelsParsingTest {
         assertEquals("deadbeef", cert.fingerprintSha256)
         assertFalse(cert.needsRenewal)
     }
+
+    @Test
+    fun displayConfigMatchesLogicalHidpiPresetsSeparatelyFromPhysicalStream() {
+        val hidpiPreset = DisplayPresetModel(1512, 982, "1512 × 982 (HiDPI)", isNative = true, isHidpi = true)
+        val loDpiPreset = DisplayPresetModel(1512, 982, "1512 × 982", isNative = false, isHidpi = false)
+        val altPreset = DisplayPresetModel(1920, 1200, "1920 × 1200", isNative = false, isHidpi = false)
+        val dc = DisplayConfigModel(
+            width = 3024,
+            height = 1964,
+            fps = 60,
+            nativeWidth = 1512,
+            nativeHeight = 982,
+            maxFps = 120,
+            presets = listOf(altPreset, hidpiPreset, loDpiPreset),
+            displayWidth = 1512,
+            displayHeight = 982,
+            displayHidpi = true,
+        )
+
+        assertEquals(1512, dc.activeLogicalWidth())
+        assertEquals(982, dc.activeLogicalHeight())
+        assertTrue(dc.isPresetActive(hidpiPreset))
+        assertFalse(dc.isPresetActive(loDpiPreset))
+        assertFalse(dc.isPresetActive(altPreset))
+        assertEquals("1512×982 HiDPI (3024×1964)", dc.formattedResolutionLabel())
+
+        val legacyDc = DisplayConfigModel(
+            width = 1920,
+            height = 1200,
+            fps = 60,
+            nativeWidth = 1920,
+            nativeHeight = 1200,
+            maxFps = 120,
+            presets = listOf(altPreset, hidpiPreset),
+        )
+        assertEquals(1920, legacyDc.activeLogicalWidth())
+        assertEquals(1200, legacyDc.activeLogicalHeight())
+        assertTrue(legacyDc.isPresetActive(altPreset))
+        assertEquals("1920×1200", legacyDc.formattedResolutionLabel())
+    }
+
+    @Test
+    fun recommendedAutoBitrateMatchesV0212TiersAndHudLabelFallback() {
+        assertEquals(14_000_000, recommendedAutoBitrateBps(1920, 1080, 60)) // 124M px/s
+        assertEquals(20_000_000, recommendedAutoBitrateBps(1920, 1200, 90)) // 207M px/s
+        assertEquals(24_000_000, recommendedAutoBitrateBps(3024, 1964, 60)) // 356M px/s
+        assertEquals(30_000_000, recommendedAutoBitrateBps(3840, 2160, 60)) // 497M px/s
+        assertEquals(50_000_000, recommendedAutoBitrateBps(3840, 2160, 120)) // 995M px/s
+
+        val hudWithLabel = HudSnapshotModel(
+            resolution = "2774x1802",
+            displayWidth = 1512,
+            displayHeight = 982,
+            displayHidpi = true,
+            resolutionLabel = "1512×982 HiDPI (2774x1802)",
+        )
+        assertEquals("1512×982 HiDPI (2774x1802)", hudWithLabel.effectiveResolutionLabel)
+
+        val hudLegacy = HudSnapshotModel(resolution = "1920x1080")
+        assertEquals("1920x1080", hudLegacy.effectiveResolutionLabel)
+    }
 }

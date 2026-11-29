@@ -1380,7 +1380,7 @@ private fun LiveMiniHudBadge(
     val codecAndDecode = if (codecLabel != null) "$codecLabel $decodeLabel" else decodeLabel
     MiniHudBadge(
         fps = hud.fps,
-        res = hud.resolution,
+        res = hud.effectiveResolutionLabel,
         codecSummary = codecAndDecode,
         rtt = hud.rttMs,
         transport = hud.transport,

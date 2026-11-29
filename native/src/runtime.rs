@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use rc_client_core::app_prefs::ConnectionMode;
+use rc_client_core::app_prefs::{ConnectionMode, DEFAULT_BITRATE_BPS, DEFAULT_FPS};
 use rc_client_core::auth_client::{
     save_auth_session, AuthHttpClient, AuthSessionManager, StoredAuthSession,
 };
@@ -230,6 +230,27 @@ fn resolve_connection_mode_and_relay(
         });
     let force_relay = req_force_relay || mode == ConnectionMode::TcpRelay;
     (mode, force_relay)
+}
+
+/// Resolves initial stream parameters for `open_session`:
+/// keeps `(0, 0)` when unspecified so the host retains its active display mode and auto-HiDPI,
+/// and applies `core v0.2.12` defaults (`60fps`, `14 Mbps`) unless explicitly overridden.
+fn resolve_initial_stream_params(
+    req_width: u32,
+    req_height: u32,
+    req_fps: u32,
+    req_bitrate_bps: u32,
+) -> (u32, u32, u32, u32) {
+    (
+        if req_width > 0 { req_width } else { 0 },
+        if req_height > 0 { req_height } else { 0 },
+        if req_fps > 0 { req_fps } else { DEFAULT_FPS },
+        if req_bitrate_bps > 0 {
+            req_bitrate_bps
+        } else {
+            DEFAULT_BITRATE_BPS
+        },
+    )
 }
 
 impl AndroidRuntime {
@@ -681,14 +702,15 @@ impl AndroidRuntime {
             }));
         }
 
-        // Ultra-low-latency route-aware defaults: LAN / direct IP defaults to 1080p@120fps,
-        // P2P / Relay starts at 1080p@60fps; higher resolutions can be selected anytime in Display.
+        // Follow host current display mode and auto-HiDPI by default (width = 0, height = 0)
+        // with core v0.2.12 defaults (60fps / 14 Mbps) unless explicitly overridden.
         let is_lan_route = is_direct_ip || lan_direct_addr.is_some();
-        let (default_w, default_h, default_fps, default_bps) = if is_lan_route {
-            (1920, 1080, 120, 20_000_000)
-        } else {
-            (1920, 1080, 60, 10_000_000)
-        };
+        let (init_w, init_h, init_fps, init_bps) = resolve_initial_stream_params(
+            req.width,
+            req.height,
+            req.fps,
+            req.bitrate_bps,
+        );
 
         let signal_client = self
             .signal
@@ -699,14 +721,10 @@ impl AndroidRuntime {
             connect_addr,
             password: req.password.filter(|p| !p.is_empty()),
             watch_only: req.watch_only,
-            width: if req.width > 0 { req.width } else { default_w },
-            height: if req.height > 0 { req.height } else { default_h },
-            fps: if req.fps > 0 { req.fps } else { default_fps },
-            bitrate_bps: if req.bitrate_bps > 0 {
-                req.bitrate_bps
-            } else {
-                default_bps
-            },
+            width: init_w,
+            height: init_h,
+            fps: init_fps,
+            bitrate_bps: init_bps,
             prefer_hardware: prefer_hardware_decode(),
             clipboard_enabled: req.clipboard_enabled,
             audio_enabled: req.audio_enabled,
@@ -721,6 +739,9 @@ impl AndroidRuntime {
             lan_direct_addr,
             signal_client,
             target_device_id: target_device_id.clone(),
+            self_device_id: self.current_device_id(),
+            self_device_name: Some(self.device_name()),
+            self_os: Some("android".to_string()),
         };
 
         // Disconnect any previous session cleanly before spawning the new one.
@@ -1963,5 +1984,17 @@ mod tests {
         assert!(rt.host.lock().unwrap_or_else(|e| e.into_inner()).is_none());
 
         let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn resolve_initial_stream_params_defaults_to_host_mode_and_14m_60fps() {
+        assert_eq!(
+            resolve_initial_stream_params(0, 0, 0, 0),
+            (0, 0, 60, 14_000_000)
+        );
+        assert_eq!(
+            resolve_initial_stream_params(1512, 982, 120, 30_000_000),
+            (1512, 982, 120, 30_000_000)
+        );
     }
 }

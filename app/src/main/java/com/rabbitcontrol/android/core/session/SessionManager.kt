@@ -43,6 +43,7 @@ import com.rabbitcontrol.android.core.nativebridge.parseRemoteHostVersion
 import com.rabbitcontrol.android.core.nativebridge.parseRemoteUpdateProgress
 import com.rabbitcontrol.android.core.nativebridge.parseTerminalLockState
 import com.rabbitcontrol.android.core.nativebridge.parseTerminalUnlockResult
+import com.rabbitcontrol.android.core.nativebridge.recommendedAutoBitrateBps
 import com.rabbitcontrol.android.core.nativebridge.toFileEntries
 import com.rabbitcontrol.android.core.nativebridge.toFileTransferItem
 import com.rabbitcontrol.android.core.nativebridge.toPortMapRule
@@ -90,6 +91,7 @@ data class ActiveSessionState(
     val clipboardEnabled: Boolean = true,
     val negotiated: NegotiatedStreamInfo? = null,
     val targetBitrateBps: Int? = null,
+    val appliedAutoBitrateBps: Int? = null,
     val displayConfig: DisplayConfigModel? = null,
     val firstFrameSeen: Boolean = false,
     val toolPermissions: ToolPermissionsModel = ToolPermissionsModel(),
@@ -165,6 +167,10 @@ class SessionManager(
     private var lastToolsOnly: Boolean = false
     @Volatile
     private var portMapRestoredForSession: Boolean = false
+    @Volatile
+    private var autoBitrateEnabled: Boolean = true
+    @Volatile
+    private var lastAutoBitrateSentBps: Int = 0
 
     private val _state = MutableStateFlow(ActiveSessionState())
     val state: StateFlow<ActiveSessionState> = _state.asStateFlow()
@@ -224,6 +230,8 @@ class SessionManager(
         lastForceRelay = effectiveForceRelay
         lastToolsOnly = toolsOnly
         portMapRestoredForSession = false
+        autoBitrateEnabled = true
+        lastAutoBitrateSentBps = 0
 
         NativeRuntimeBootstrap.ensureReady(context)
         Core.setPreferHardwareDecode(prefs.preferHardwareDecode)
@@ -349,7 +357,59 @@ class SessionManager(
         _state.value = _state.value.copy(clipboardEnabled = enabled)
     }
 
+    private fun maybeSyncAutoBitrate(width: Int, height: Int, fps: Int) {
+        val cur = _state.value
+        if (!autoBitrateEnabled || cur.watchOnly || cur.toolsOnly || width <= 0 || height <= 0) {
+            return
+        }
+        val bps = recommendedAutoBitrateBps(width, height, if (fps > 0) fps else 60)
+        if (bps == lastAutoBitrateSentBps) return
+        lastAutoBitrateSentBps = bps
+        val sent = runCatching {
+            Core.sendSessionCommand(JSONObject().put("type", "set_bitrate").put("bps", bps).toString())
+        }.onSuccess {
+            Log.i("RC_DIAG", "autoBitrateSynced ${width}x${height}@${fps} -> bps=$bps")
+        }.onFailure { err ->
+            Log.w("RC_DIAG", "autoBitrateSynced failed bps=$bps: ${err.message}")
+            if (lastAutoBitrateSentBps == bps) {
+                lastAutoBitrateSentBps = 0
+            }
+        }
+        if (sent.isSuccess) {
+            _state.value = _state.value.copy(appliedAutoBitrateBps = bps)
+        }
+    }
+
     fun setBitrate(bps: Int) {
+        val cur = _state.value
+        if (bps <= 0) {
+            autoBitrateEnabled = true
+            lastAutoBitrateSentBps = 0
+            _state.value = cur.copy(
+                targetBitrateBps = null,
+                appliedAutoBitrateBps = null,
+            )
+            val w = cur.displayConfig?.width ?: cur.negotiated?.width ?: 0
+            val h = cur.displayConfig?.height ?: cur.negotiated?.height ?: 0
+            val f = cur.displayConfig?.fps ?: cur.negotiated?.fps ?: 60
+            if (w > 0 && h > 0) {
+                maybeSyncAutoBitrate(w, h, f)
+            } else {
+                val fallbackBps = 14_000_000
+                runCatching {
+                    Core.sendSessionCommand(
+                        JSONObject().put("type", "set_bitrate").put("bps", fallbackBps).toString(),
+                    )
+                }.onSuccess {
+                    lastAutoBitrateSentBps = fallbackBps
+                    _state.value = _state.value.copy(appliedAutoBitrateBps = fallbackBps)
+                }
+            }
+            return
+        }
+
+        autoBitrateEnabled = false
+        lastAutoBitrateSentBps = 0
         runCatching {
             Core.sendSessionCommand(JSONObject().put("type", "set_bitrate").put("bps", bps).toString())
         }.onSuccess {
@@ -357,9 +417,9 @@ class SessionManager(
         }.onFailure { err ->
             Log.w("RC_DIAG", "setBitrate failed bps=$bps: ${err.message}")
         }
-        val cur = _state.value
         _state.value = cur.copy(
             targetBitrateBps = bps,
+            appliedAutoBitrateBps = null,
             negotiated = cur.negotiated?.copy(bitrateBps = bps),
         )
     }
@@ -379,6 +439,8 @@ class SessionManager(
             dc.copy(
                 width = if (width > 0) width else dc.width,
                 height = if (height > 0) height else dc.height,
+                displayWidth = if (width > 0 && dc.displayWidth > 0) width else dc.displayWidth,
+                displayHeight = if (height > 0 && dc.displayHeight > 0) height else dc.displayHeight,
                 fps = if (fps > 0) fps else dc.fps,
             )
         }
@@ -701,6 +763,7 @@ class SessionManager(
         backgroundLockJob?.cancel()
         backgroundLockJob = null
         clipboardBridge.stop()
+        lastAutoBitrateSentBps = 0
         scope.launch {
             Core.disconnectSession(lockRemote)
         }
@@ -836,8 +899,9 @@ class SessionManager(
                     status = SessionStatus.Streaming,
                     watchOnly = neg.watchOnly,
                     negotiated = neg,
-                    targetBitrateBps = _state.value.targetBitrateBps ?: neg.bitrateBps,
+                    targetBitrateBps = if (autoBitrateEnabled) null else _state.value.targetBitrateBps,
                 )
+                maybeSyncAutoBitrate(neg.width, neg.height, neg.fps)
                 if (!_state.value.deviceOs.equals("android", ignoreCase = true)) {
                     listDisplays()
                 }
@@ -865,6 +929,10 @@ class SessionManager(
                     frameMs = if (data.isNull("frame_ms")) null else data.optDouble("frame_ms"),
                     lossPct = data.optDouble("loss_pct", 0.0),
                     resolution = data.optString("resolution"),
+                    displayWidth = data.optInt("display_width", 0),
+                    displayHeight = data.optInt("display_height", 0),
+                    displayHidpi = data.optBoolean("display_hidpi", false),
+                    resolutionLabel = data.optString("resolution_label").takeIf { it != "null" }.orEmpty(),
                 )
                 if (_hud.value != nextHud) {
                     _hud.value = nextHud
@@ -899,21 +967,24 @@ class SessionManager(
                 }
                 val codec = data.optString("codec").trim().lowercase().takeIf { it.isNotEmpty() && it != "null" }
                 val advisory = parseHighRefreshAdvisory(data.optJSONObject("advisory"))
-                _state.value = _state.value.copy(
-                    displayConfig = DisplayConfigModel(
-                        width = data.optInt("width"),
-                        height = data.optInt("height"),
-                        fps = data.optInt("fps"),
-                        nativeWidth = data.optInt("native_width"),
-                        nativeHeight = data.optInt("native_height"),
-                        maxFps = data.optInt("max_fps"),
-                        presets = presets,
-                        codec = codec,
-                        supportedCodecs = supportedCodecs,
-                        clientSupportsHevc = data.optBoolean("client_supports_hevc", false),
-                        advisory = advisory,
-                    ),
+                val nextDc = DisplayConfigModel(
+                    width = data.optInt("width"),
+                    height = data.optInt("height"),
+                    fps = data.optInt("fps"),
+                    nativeWidth = data.optInt("native_width"),
+                    nativeHeight = data.optInt("native_height"),
+                    maxFps = data.optInt("max_fps"),
+                    presets = presets,
+                    codec = codec,
+                    supportedCodecs = supportedCodecs,
+                    clientSupportsHevc = data.optBoolean("client_supports_hevc", false),
+                    advisory = advisory,
+                    displayWidth = data.optInt("display_width", 0),
+                    displayHeight = data.optInt("display_height", 0),
+                    displayHidpi = data.optBoolean("display_hidpi", false),
                 )
+                _state.value = _state.value.copy(displayConfig = nextDc)
+                maybeSyncAutoBitrate(nextDc.width, nextDc.height, nextDc.fps)
             }
             "privacy_state" -> if (data != null) {
                 val supported = data.optBoolean("supported", false)

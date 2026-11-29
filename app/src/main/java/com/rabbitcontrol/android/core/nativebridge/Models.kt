@@ -102,7 +102,14 @@ data class HudSnapshotModel(
     val frameMs: Double? = null,
     val lossPct: Double = 0.0,
     val resolution: String = "",
-)
+    val displayWidth: Int = 0,
+    val displayHeight: Int = 0,
+    val displayHidpi: Boolean = false,
+    val resolutionLabel: String = "",
+) {
+    val effectiveResolutionLabel: String
+        get() = resolutionLabel.ifBlank { resolution }
+}
 
 @Immutable
 data class MediaDiagnosticsModel(
@@ -350,7 +357,66 @@ data class DisplayConfigModel(
     val supportedCodecs: List<String> = emptyList(),
     val clientSupportsHevc: Boolean = false,
     val advisory: HighRefreshAdvisoryModel? = null,
-)
+    val displayWidth: Int = 0,
+    val displayHeight: Int = 0,
+    val displayHidpi: Boolean = false,
+) {
+    fun activeLogicalWidth(): Int = if (displayWidth > 0 && displayHeight > 0) displayWidth else width
+
+    fun activeLogicalHeight(): Int = if (displayWidth > 0 && displayHeight > 0) displayHeight else height
+
+    fun isPresetActive(preset: DisplayPresetModel): Boolean {
+        if (preset.width <= 0 || preset.height <= 0) return false
+        if (displayWidth > 0 && displayHeight > 0 && presets.isNotEmpty()) {
+            if (kotlin.math.abs(displayWidth - preset.width) > 2 ||
+                kotlin.math.abs(displayHeight - preset.height) > 2
+            ) {
+                return false
+            }
+            val hasOppositeHidpi = presets.any { other ->
+                kotlin.math.abs(other.width - preset.width) <= 2 &&
+                    kotlin.math.abs(other.height - preset.height) <= 2 &&
+                    other.isHidpi != preset.isHidpi
+            }
+            return if (hasOppositeHidpi) preset.isHidpi == displayHidpi else true
+        }
+        return width > 0 &&
+            height > 0 &&
+            kotlin.math.abs(width - preset.width) <= 2 &&
+            kotlin.math.abs(height - preset.height) <= 2
+    }
+
+    fun formattedResolutionLabel(): String {
+        if (width <= 0 || height <= 0) return ""
+        return if (displayHidpi &&
+            displayWidth > 0 &&
+            displayHeight > 0 &&
+            (displayWidth != width || displayHeight != height)
+        ) {
+            "${displayWidth}×${displayHeight} HiDPI (${width}×${height})"
+        } else {
+            "${width}×${height}"
+        }
+    }
+}
+
+/**
+ * Computes the dynamic `auto` target bitrate (bps) aligned with `rabbitcontrol-core v0.2.12`
+ * and `rabbitcontrol-macos v0.2.11` tiers: `14M / 20M / 24M / 30M / 50M`.
+ */
+fun recommendedAutoBitrateBps(width: Int, height: Int, fps: Int): Int {
+    val w = width.coerceAtLeast(640).toLong()
+    val h = height.coerceAtLeast(360).toLong()
+    val f = fps.coerceAtLeast(15).toLong()
+    val pixelRate = w * h * f
+    return when {
+        pixelRate >= 700_000_000L -> 50_000_000
+        pixelRate >= 450_000_000L -> 30_000_000
+        pixelRate >= 300_000_000L -> 24_000_000
+        pixelRate >= 150_000_000L -> 20_000_000
+        else -> 14_000_000
+    }
+}
 
 @Immutable
 data class RemoteFileEntry(

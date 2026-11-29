@@ -815,8 +815,10 @@ private fun DisplayTabBody(
     val dc = state.displayConfig
     val curW = dc?.width ?: state.negotiated?.width ?: 0
     val curH = dc?.height ?: state.negotiated?.height ?: 0
+    val logicalW = dc?.activeLogicalWidth() ?: curW
+    val logicalH = dc?.activeLogicalHeight() ?: curH
     val curFps = dc?.fps ?: state.negotiated?.fps ?: 60
-    val activeBps = state.targetBitrateBps ?: state.negotiated?.bitrateBps
+    val activeBps = state.targetBitrateBps
     val activeCodecId = normalizeVideoCodecId(diag.streamCodec)
         ?: normalizeVideoCodecId(dc?.codec)
         ?: normalizeVideoCodecId(diag.codecName)
@@ -825,8 +827,8 @@ private fun DisplayTabBody(
         dc?.supportedCodecs?.mapNotNull { normalizeVideoCodecId(it) }?.toSet().orEmpty()
     }
     val decoderActive = diag.codecName.isNotBlank() || diag.decodedFrames > 0L || diag.renderedFrames > 0L
-    val presetSelection = remember(dc?.presets, curW, curH) {
-        selectCommonResolutionPresets(dc?.presets.orEmpty(), curW, curH, maxCommon = 5)
+    val presetSelection = remember(dc?.presets, logicalW, logicalH) {
+        selectCommonResolutionPresets(dc?.presets.orEmpty(), logicalW, logicalH, maxCommon = 5)
     }
     var showMoreResolutions by remember { mutableStateOf(false) }
     var showCreateVirtualDisplay by remember { mutableStateOf(false) }
@@ -1117,8 +1119,10 @@ private fun DisplayTabBody(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(stringResource(R.string.cp_resolution), color = SessionPalette.muted, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-            if (curW > 0 && curH > 0) {
-                Text("${curW}×${curH}", color = SessionPalette.accentText, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+            val resSummary = dc?.formattedResolutionLabel()?.takeIf { it.isNotBlank() }
+                ?: if (curW > 0 && curH > 0) "${curW}×${curH}" else ""
+            if (resSummary.isNotEmpty()) {
+                Text(resSummary, color = SessionPalette.accentText, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
             }
         }
         FlowRow(
@@ -1127,7 +1131,7 @@ private fun DisplayTabBody(
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             presetSelection.common.forEach { preset ->
-                val active = curW == preset.width && curH == preset.height
+                val active = dc?.isPresetActive(preset) ?: (curW == preset.width && curH == preset.height)
                 SessionKeyChip(formatCompactPresetLabel(preset), highlighted = active) {
                     viewModel.setStreamParams(preset.width, preset.height, curFps)
                 }
@@ -1139,7 +1143,9 @@ private fun DisplayTabBody(
                     } else {
                         stringResource(R.string.cp_more_res, presetSelection.extra.size)
                     },
-                    highlighted = showMoreResolutions || presetSelection.extra.any { it.width == curW && it.height == curH },
+                    highlighted = showMoreResolutions || presetSelection.extra.any {
+                        dc?.isPresetActive(it) ?: (it.width == curW && it.height == curH)
+                    },
                 ) {
                     showMoreResolutions = !showMoreResolutions
                 }
@@ -1152,7 +1158,7 @@ private fun DisplayTabBody(
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 presetSelection.extra.forEach { preset ->
-                    val active = curW == preset.width && curH == preset.height
+                    val active = dc?.isPresetActive(preset) ?: (curW == preset.width && curH == preset.height)
                     SessionKeyChip(formatCompactPresetLabel(preset), highlighted = active) {
                         viewModel.setStreamParams(preset.width, preset.height, curFps)
                     }
@@ -1179,7 +1185,7 @@ private fun DisplayTabBody(
     ) {
         fpsOptions.forEach { fps ->
             SessionKeyChip("${fps}fps", highlighted = curFps == fps) {
-                viewModel.setStreamParams(curW, curH, fps)
+                viewModel.setStreamParams(0, 0, fps)
             }
         }
     }
@@ -1191,8 +1197,14 @@ private fun DisplayTabBody(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(stringResource(R.string.cp_bitrate), color = SessionPalette.muted, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+        val autoLabel = stringResource(R.string.cp_bitrate_auto)
+        val autoAppliedBps = state.appliedAutoBitrateBps
         Text(
-            text = if (activeBps == null || activeBps <= 0) stringResource(R.string.cp_bitrate_auto) else "${activeBps / 1_000_000}M",
+            text = when {
+                activeBps == null || activeBps <= 0 ->
+                    if (autoAppliedBps != null && autoAppliedBps > 0) "$autoLabel (${autoAppliedBps / 1_000_000}M)" else autoLabel
+                else -> "${activeBps / 1_000_000}M"
+            },
             color = SessionPalette.accentText,
             fontSize = 12.sp,
             fontFamily = FontFamily.Monospace,
