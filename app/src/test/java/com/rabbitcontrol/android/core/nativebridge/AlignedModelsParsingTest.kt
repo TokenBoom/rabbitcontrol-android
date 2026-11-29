@@ -115,12 +115,12 @@ class AlignedModelsParsingTest {
     }
 
     @Test
-    fun recommendedAutoBitrateMatchesV0212TiersAndHudLabelFallback() {
-        assertEquals(14_000_000, recommendedAutoBitrateBps(1920, 1080, 60)) // 124M px/s
-        assertEquals(20_000_000, recommendedAutoBitrateBps(1920, 1200, 90)) // 207M px/s
-        assertEquals(24_000_000, recommendedAutoBitrateBps(3024, 1964, 60)) // 356M px/s
-        assertEquals(30_000_000, recommendedAutoBitrateBps(3840, 2160, 60)) // 497M px/s
-        assertEquals(50_000_000, recommendedAutoBitrateBps(3840, 2160, 120)) // 995M px/s
+    fun recommendedAutoBitrateMatchesV0215TiersAndHudLabelFallback() {
+        assertEquals(10_000_000, recommendedAutoBitrateBps(1920, 1080, 60)) // 124M px/s
+        assertEquals(14_000_000, recommendedAutoBitrateBps(1920, 1200, 90)) // 207M px/s
+        assertEquals(16_000_000, recommendedAutoBitrateBps(3024, 1964, 60)) // 356M px/s
+        assertEquals(24_000_000, recommendedAutoBitrateBps(3840, 2160, 60)) // 497M px/s
+        assertEquals(36_000_000, recommendedAutoBitrateBps(3840, 2160, 120)) // 995M px/s
 
         val hudWithLabel = HudSnapshotModel(
             resolution = "2774x1802",

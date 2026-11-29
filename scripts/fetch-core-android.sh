@@ -11,11 +11,11 @@
 #
 # 环境变量:
 #   RC_CORE_REPO             目标 GitHub 仓库（默认 TokenBoom/rabbitcontrol-core）
-#   RC_CORE_TAG              Release 标签（默认 latest，自动取最新正式 Release；也可传如 v0.2.12）
+#   RC_CORE_TAG              Release 标签（默认 latest，自动取最新正式 Release；也可传如 v0.2.15）
 #   GH_TOKEN / GITHUB_TOKEN  可选令牌（公开仓库无需配置，CI 中传入可避免限流）
 #   RC_EXPECTED_ABI_VERSION  期望匹配的 CORE_ABI_VERSION（默认 2）
 #   RC_LOCAL_ANDROID_SO      本地预编译 .so 路径（设置后跳过远端下载，方便 Rust 与 Kotlin 联合调试）
-#   RC_LOCAL_CORE_VERSION    配合 RC_LOCAL_ANDROID_SO 使用的本地 coreVersion（默认 0.2.12-local）
+#   RC_LOCAL_CORE_VERSION    配合 RC_LOCAL_ANDROID_SO 使用的本地 coreVersion（默认 0.2.15-local）
 #   RC_LOCAL_CORE_GIT_SHA    配合 RC_LOCAL_ANDROID_SO 使用的本地 coreGitSha（默认 local）
 set -euo pipefail
 
@@ -105,7 +105,7 @@ if [[ -n "$LOCAL_SO_OVERRIDE" ]]; then
     mv -f "$TMP_SO" "$DEST_SO"
     rm -f "$DEST_SIG"
 
-    LOCAL_CORE_VERSION="${RC_LOCAL_CORE_VERSION:-${RC_CORE_VERSION:-0.2.12-local}}"
+    LOCAL_CORE_VERSION="${RC_LOCAL_CORE_VERSION:-${RC_CORE_VERSION:-0.2.15-local}}"
     LOCAL_CORE_GIT_SHA="${RC_LOCAL_CORE_GIT_SHA:-${RC_CORE_GIT_SHA:-local}}"
     LOCAL_SHA="$(python3 - "$DEST_SO" "$DEST_MANIFEST" "$LOCAL_CORE_VERSION" "$LOCAL_CORE_GIT_SHA" "$EXPECTED_ABI_VERSION" "$ABI" <<'PY'
 import datetime

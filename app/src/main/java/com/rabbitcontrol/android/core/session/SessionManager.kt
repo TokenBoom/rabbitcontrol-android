@@ -43,6 +43,7 @@ import com.rabbitcontrol.android.core.nativebridge.parseRemoteHostVersion
 import com.rabbitcontrol.android.core.nativebridge.parseRemoteUpdateProgress
 import com.rabbitcontrol.android.core.nativebridge.parseTerminalLockState
 import com.rabbitcontrol.android.core.nativebridge.parseTerminalUnlockResult
+import com.rabbitcontrol.android.core.nativebridge.DEFAULT_AUTO_START_BITRATE_BPS
 import com.rabbitcontrol.android.core.nativebridge.recommendedAutoBitrateBps
 import com.rabbitcontrol.android.core.nativebridge.toFileEntries
 import com.rabbitcontrol.android.core.nativebridge.toFileTransferItem
@@ -395,7 +396,7 @@ class SessionManager(
             if (w > 0 && h > 0) {
                 maybeSyncAutoBitrate(w, h, f)
             } else {
-                val fallbackBps = 14_000_000
+                val fallbackBps = DEFAULT_AUTO_START_BITRATE_BPS
                 runCatching {
                     Core.sendSessionCommand(
                         JSONObject().put("type", "set_bitrate").put("bps", fallbackBps).toString(),

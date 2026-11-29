@@ -400,9 +400,12 @@ data class DisplayConfigModel(
     }
 }
 
+/** Default starting bitrate (bps) for dynamic `"auto"` mode aligned with `rabbitcontrol-core v0.2.14+`. */
+const val DEFAULT_AUTO_START_BITRATE_BPS: Int = 14_000_000
+
 /**
- * Computes the dynamic `auto` target bitrate (bps) aligned with `rabbitcontrol-core v0.2.12`
- * and `rabbitcontrol-macos v0.2.11` tiers: `14M / 20M / 24M / 30M / 50M`.
+ * Computes the dynamic `auto` target bitrate (bps) aligned with `rabbitcontrol-core v0.2.14+`
+ * (`v0.2.15`) tiers: `10M / 14M / 16M / 24M / 36M`.
  */
 fun recommendedAutoBitrateBps(width: Int, height: Int, fps: Int): Int {
     val w = width.coerceAtLeast(640).toLong()
@@ -410,11 +413,11 @@ fun recommendedAutoBitrateBps(width: Int, height: Int, fps: Int): Int {
     val f = fps.coerceAtLeast(15).toLong()
     val pixelRate = w * h * f
     return when {
-        pixelRate >= 700_000_000L -> 50_000_000
-        pixelRate >= 450_000_000L -> 30_000_000
-        pixelRate >= 300_000_000L -> 24_000_000
-        pixelRate >= 150_000_000L -> 20_000_000
-        else -> 14_000_000
+        pixelRate >= 700_000_000L -> 36_000_000
+        pixelRate >= 450_000_000L -> 24_000_000
+        pixelRate >= 300_000_000L -> 16_000_000
+        pixelRate >= 150_000_000L -> 14_000_000
+        else -> 10_000_000
     }
 }
 

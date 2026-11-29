@@ -8,8 +8,10 @@ import android.media.MediaFormat
 import android.media.projection.MediaProjection
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.util.Log
 import android.view.Surface
+import com.rabbitcontrol.android.core.nativebridge.DEFAULT_AUTO_START_BITRATE_BPS
 import com.rabbitcontrol.android.session.Core
 import kotlin.concurrent.thread
 
@@ -35,19 +37,19 @@ class HostScreenEncoder(
     private var currentWidth = 0
     private var currentHeight = 0
     private var currentFps = 60
-    private var currentBitrate = 8_000_000
+    private var currentBitrate = DEFAULT_AUTO_START_BITRATE_BPS
+    private val bitrateController = HostBitrateController()
 
     fun startOrReconfigure(width: Int, height: Int, fps: Int, bitrateBps: Int) {
         val w = (width.coerceAtLeast(2)) and 1.inv()
         val h = (height.coerceAtLeast(2)) and 1.inv()
         val targetFps = fps.coerceIn(10, 120)
-        val targetBitrate = bitrateBps.coerceIn(500_000, 60_000_000)
+        val targetBitrate = HostBitrateController.clampCeiling(bitrateBps)
+        val nowMs = SystemClock.elapsedRealtime()
 
         synchronized(lock) {
             if (active && codec != null && w == currentWidth && h == currentHeight && targetFps == currentFps) {
-                if (targetBitrate != currentBitrate) {
-                    applyBitrateLocked(targetBitrate)
-                }
+                bitrateController.setCeiling(targetBitrate, nowMs)?.let { applyBitrateLocked(it) }
                 requestIdrLocked()
                 return
             }
@@ -56,7 +58,7 @@ class HostScreenEncoder(
             currentWidth = w
             currentHeight = h
             currentFps = targetFps
-            currentBitrate = targetBitrate
+            currentBitrate = bitrateController.reset(targetBitrate, targetFps, nowMs)
             csdBuffer = null
 
             val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, w, h).apply {
@@ -65,7 +67,8 @@ class HostScreenEncoder(
                 setInteger(MediaFormat.KEY_FRAME_RATE, targetFps)
                 setInteger(MediaFormat.KEY_OPERATING_RATE, targetFps)
                 setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
-                // CBR keeps peak burst strictly within Core Pacer's 2.0x ceiling, and B=0 avoids reorder latency.
+                // CBR + closed-loop HostBitrateController keeps peak overshoot converged within ~1.35x
+                // ceiling and steps down bitrate during static/low-motion scenes; B=0 avoids reorder latency.
                 setInteger(MediaFormat.KEY_BITRATE_MODE, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR)
                 setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)
                 if (Build.VERSION.SDK_INT >= 30) {
@@ -119,9 +122,10 @@ class HostScreenEncoder(
     }
 
     fun setBitrate(bps: Int) {
-        val clamped = bps.coerceIn(500_000, 60_000_000)
+        val clamped = HostBitrateController.clampCeiling(bps)
+        val nowMs = SystemClock.elapsedRealtime()
         synchronized(lock) {
-            applyBitrateLocked(clamped)
+            bitrateController.setCeiling(clamped, nowMs)?.let { applyBitrateLocked(it) }
         }
     }
 
@@ -158,6 +162,7 @@ class HostScreenEncoder(
     }
 
     private fun requestIdrLocked() {
+        bitrateController.onIdrRequested(SystemClock.elapsedRealtime())?.let { applyBitrateLocked(it) }
         val enc = codec ?: return
         runCatching {
             val bundle = Bundle().apply {
@@ -196,7 +201,15 @@ class HostScreenEncoder(
             } catch (_: Throwable) {
                 break
             }
-            if (idx < 0) continue
+            if (idx < 0) {
+                val nowMs = SystemClock.elapsedRealtime()
+                synchronized(lock) {
+                    if (codec === enc) {
+                        bitrateController.onIdleTick(nowMs)?.let { applyBitrateLocked(it) }
+                    }
+                }
+                continue
+            }
 
             try {
                 if (info.size > 0) {
@@ -212,6 +225,13 @@ class HostScreenEncoder(
                             csdBuffer = bytes
                         } else {
                             val isKeyframe = (info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0
+                            val nowMs = SystemClock.elapsedRealtime()
+                            synchronized(lock) {
+                                if (codec === enc) {
+                                    bitrateController.onEncodedFrame(info.size, isKeyframe, nowMs)
+                                        ?.let { applyBitrateLocked(it) }
+                                }
+                            }
                             val payload = if (isKeyframe) prependCsdIfMissing(bytes) else bytes
                             Core.pushHostEncodedFrame(payload, isKeyframe)
                         }

@@ -7,6 +7,7 @@ import android.os.Build
 import android.util.DisplayMetrics
 import android.util.Log
 import android.view.WindowManager
+import com.rabbitcontrol.android.core.nativebridge.DEFAULT_AUTO_START_BITRATE_BPS
 import com.rabbitcontrol.android.error.RcErrorCodes
 import com.rabbitcontrol.android.error.RcUiError
 import com.rabbitcontrol.android.R
@@ -192,7 +193,7 @@ class HostManager(
                 width = pending.optInt("width", 1080),
                 height = pending.optInt("height", 2400),
                 fps = pending.optInt("fps", 60),
-                bitrateBps = pending.optInt("bitrate_bps", 8_000_000),
+                bitrateBps = pending.optInt("bitrate_bps", DEFAULT_AUTO_START_BITRATE_BPS),
             )
         }
     }
@@ -496,14 +497,14 @@ class HostManager(
                     width = cmd.optInt("width", 1080),
                     height = cmd.optInt("height", 2400),
                     fps = cmd.optInt("fps", 60),
-                    bitrateBps = cmd.optInt("bitrate_bps", 8_000_000),
+                    bitrateBps = cmd.optInt("bitrate_bps", DEFAULT_AUTO_START_BITRATE_BPS),
                 )
             }
             "stop" -> {
                 pendingStartEncoderCmd = null
                 enc.pauseEncoder()
             }
-            "set_bitrate" -> enc.setBitrate(cmd.optInt("bps", 8_000_000))
+            "set_bitrate" -> enc.setBitrate(cmd.optInt("bps", DEFAULT_AUTO_START_BITRATE_BPS))
             "request_idr" -> enc.requestIdr()
         }
     }
