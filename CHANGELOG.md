@@ -14,6 +14,24 @@ All notable user-facing changes to **RabbitControl Android** are documented in t
 
 ---
 
+## [v0.2.6] - 2026-11-29
+
+This release bundles `rabbitcontrol-core v0.2.12`, decouples the native Rust/NDK/JNI layer into `TokenBoom/rabbitcontrol-android-media` with verified prebuilt `.so` fetching, adds HiDPI / original-resolution refresh switching / auto bitrate / pixel-level smooth scrolling alignment, and fixes cold-start HEVC switching.
+
+### Changed
+- **Native Layer Split & Prebuilt Core Pipeline (`TokenBoom/rabbitcontrol-android-media`)**:
+  - Migrated the Rust/NDK/JNI bridge from `native/` to `TokenBoom/rabbitcontrol-android-media`, removing `native/`, `release-core.yml`, and `build-core-manifest.sh` from this repository.
+  - Added `scripts/fetch-core-android.sh` to fetch prebuilt `librabbitcontrol_android-arm64-v8a.so` from `TokenBoom/rabbitcontrol-core` Releases with ECDSA P-256 signature verification, `abiVersion == 2` check, SHA-256 & 16 KB ELF page alignment checks, and an optional `RC_LOCAL_ANDROID_SO` local co-dev override.
+  - Streamlined CI and Release workflows (`.github/workflows/ci.yml`, `.github/workflows/release.yml`) to build without Rust, `cargo-ndk`, or Android NDK toolchains.
+- **Bundled Core v0.2.12 & Display / Input Alignment**:
+  - Upgraded the bundled core baseline to `rabbitcontrol-core v0.2.12` (`342455c`, `CORE_ABI_VERSION = 2`) with HiDPI logical display reporting, `(0, 0, fps)` original-resolution refresh switching, `Auto` bitrate negotiation, and `MouseWheelPixel` smooth two-finger scrolling.
+- **Version Bump**: Bumped release version to `0.2.6` (`versionCode = 8`).
+
+### Fixed
+- **HEVC Hardware Decode Switching on Cold Start**: Pre-warmed the hardware decode capability cache (`hardware-caps-cache.json` and `PROCESS_HW_CAPS_STORE`) on Android runtime initialization so HEVC/AV1 decode capabilities are available immediately on the first session, aligned the Quality panel codec gating with session capabilities and hardware decode preference, and added localized toast feedback when blocked.
+
+---
+
 ## [v0.2.5] - 2026-11-28
 
 This release migrates the Android application ID and package namespace to `com.rabbitcontrol.android`, bundles `rabbitcontrol-core v0.2.7` with full P2P signaling lifecycle synchronization, and bumps the APK version to `0.2.5`.

@@ -14,6 +14,24 @@
 
 ---
 
+## [v0.2.6] - 2026-11-29
+
+本次更新内置升级至 `rabbitcontrol-core v0.2.12`，完成原生 Rust/NDK/JNI 层独立拆仓至 `TokenBoom/rabbitcontrol-android-media` 并切换为已验签预编译 `.so` 拉取，对齐 HiDPI 逻辑显示、原分辨率高刷切换、自动码率与像素级平滑滚动，并修复冷启动下画质面板切换 HEVC 无响应的问题。
+
+### 改进与重构
+- **原生层拆仓与预编译内核拉取链路（`TokenBoom/rabbitcontrol-android-media`）**：
+  - 将原 `native/` 下的 Rust/NDK/JNI 桥接层迁移至独立仓库 `TokenBoom/rabbitcontrol-android-media`，移除本仓 `native/` 目录、`release-core.yml` 及 `build-core-manifest.sh`。
+  - 新增 `scripts/fetch-core-android.sh`，从 `TokenBoom/rabbitcontrol-core` Release 拉取预编译 `librabbitcontrol_android-arm64-v8a.so`，依次执行 ECDSA P-256 签名校验、`abiVersion == 2` 校验、SHA-256 与 16 KB ELF 页对齐校验，并保留 `RC_LOCAL_ANDROID_SO` 本地联调覆盖入口。
+  - 精简 `.github/workflows/ci.yml` 与 `.github/workflows/release.yml`，构建测试与发版不再依赖 Rust、`cargo-ndk` 及 Android NDK。
+- **内置核心 v0.2.12 与显示 / 输入体验对齐**：
+  - 内置 `rabbitcontrol-core` 基线升级至 `v0.2.12`（`342455c`，`CORE_ABI_VERSION = 2`），支持 HiDPI 逻辑分辨率上报、`(0, 0, fps)` 保持原分辨率切换帧率、`Auto` 自动码率协商及 `MouseWheelPixel` 像素级平滑双指滚动。
+- **版本升级**：客户端版本升级为 `0.2.6`（`versionCode = 8`）。
+
+### 修复
+- **冷启动切换 HEVC 硬解无响应**：在 Android 运行时初始化阶段预热硬件解码能力缓存（`hardware-caps-cache.json` 与 `PROCESS_HW_CAPS_STORE`），使首次会话即可正确识别客户端 HEVC/AV1 硬解能力；对齐画质面板编解码可用条件并在受限时提供多语言 Toast 提示。
+
+---
+
 ## [v0.2.5] - 2026-11-28
 
 本次更新将 Android 应用包名正式迁移至 `com.rabbitcontrol.android`，内置升级至 `rabbitcontrol-core v0.2.7` 并补齐 P2P 信令全生命周期同步，同时将客户端版本升级为 `0.2.5`。
