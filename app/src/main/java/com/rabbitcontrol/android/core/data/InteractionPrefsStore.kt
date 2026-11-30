@@ -114,6 +114,7 @@ data class InteractionPrefs(
     val hostAllowRemoteAssist: Boolean = false,
     val hostAllowAssistFileTransfer: Boolean = true,
     val preferHardwareDecode: Boolean = true,
+    val stillRefinementEnabled: Boolean = true,
     val upnpEnabled: Boolean = false,
     val connectionMode: ConnectionModePref = ConnectionModePref.Auto,
     val encryptByDefault: Boolean = true,
@@ -166,6 +167,7 @@ class InteractionPrefsStore(context: Context) {
             hostAllowRemoteAssist = prefs.getBoolean("host_allow_remote_assist", false),
             hostAllowAssistFileTransfer = prefs.getBoolean("host_allow_assist_file_transfer", true),
             preferHardwareDecode = prefs.getBoolean("prefer_hardware_decode", true),
+            stillRefinementEnabled = prefs.getBoolean("still_refinement_enabled", true),
             upnpEnabled = prefs.getBoolean("upnp_enabled", false),
             connectionMode = connectionMode,
             encryptByDefault = prefs.getBoolean("encrypt_by_default", true),
@@ -196,6 +198,7 @@ class InteractionPrefsStore(context: Context) {
             .putBoolean("host_allow_remote_assist", next.hostAllowRemoteAssist)
             .putBoolean("host_allow_assist_file_transfer", next.hostAllowAssistFileTransfer)
             .putBoolean("prefer_hardware_decode", next.preferHardwareDecode)
+            .putBoolean("still_refinement_enabled", next.stillRefinementEnabled)
             .putBoolean("upnp_enabled", next.upnpEnabled)
             .putString("connection_mode", next.connectionMode.wireValue)
             .putBoolean("encrypt_by_default", next.encryptByDefault)

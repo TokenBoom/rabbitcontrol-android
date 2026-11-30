@@ -48,7 +48,7 @@ internal object NativeRuntimeBootstrap {
             val rawInfo = runCatching { Core.coreInfo() }.getOrNull()
             val deviceName = Build.MODEL?.takeIf { it.isNotBlank() } ?: "Android"
             val deviceKey = DeviceKeyProvider.resolveStableDeviceKey(appContext).orEmpty()
-            val codecsJson = HardwareCodecProbe.probeDecodersJson()
+            val codecsJson = HardwareCodecProbe.probeCodecCandidatesJson()
             Core.initRuntime(appContext.filesDir.absolutePath, deviceName, deviceKey, codecsJson)
             ProxyConfigStore(appContext).applySavedOnStartup()
             val upnpEnabled = InteractionPrefsStore(appContext).state.value.upnpEnabled

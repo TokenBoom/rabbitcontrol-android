@@ -60,4 +60,5 @@ internal object Core {
     external fun hostCommand(commandJson: String): String
     external fun pollHostEvents(): String?
     external fun pushHostEncodedFrame(data: ByteArray, isKeyframe: Boolean)
+    external fun setHostWallpaperJpeg(data: ByteArray?): Boolean
 }

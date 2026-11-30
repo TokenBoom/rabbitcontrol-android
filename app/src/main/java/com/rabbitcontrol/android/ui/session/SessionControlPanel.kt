@@ -834,6 +834,7 @@ private fun DisplayTabBody(
     var showCreateVirtualDisplay by remember { mutableStateOf(false) }
 
     SessionSwitchRow(stringResource(R.string.cp_floating_hud), prefs.showHud, viewModel::setShowHud)
+    SessionSwitchRow("静画精细增强", prefs.stillRefinementEnabled, viewModel::setStillRefinementEnabled)
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1221,6 +1222,7 @@ private fun DisplayTabBody(
     ) {
         listOf(
             0 to stringResource(R.string.cp_bitrate_auto),
+            4_000_000 to "4M",
             8_000_000 to "8M",
             14_000_000 to "14M",
             30_000_000 to "30M",

@@ -94,6 +94,60 @@ internal object HardwareCodecProbe {
         return arr.toString()
     }
 
+    fun probeCodecCandidatesJson(): String {
+        val codecs = runCatching {
+            MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.toList()
+        }.getOrDefault(emptyList())
+
+        val arr = JSONArray()
+        appendCandidatesJson(arr, codecs, encoder = false)
+        appendCandidatesJson(arr, codecs, encoder = true)
+        return arr.toString()
+    }
+
+    private fun appendCandidatesJson(
+        arr: JSONArray,
+        codecs: List<MediaCodecInfo>,
+        encoder: Boolean,
+    ) {
+        for (target in targets) {
+            val base1080 = MediaFormat.createVideoFormat(target.mime, 1920, 1080).apply {
+                if (encoder) {
+                    setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
+                    setInteger(MediaFormat.KEY_BIT_RATE, 8_000_000)
+                    setInteger(MediaFormat.KEY_FRAME_RATE, 30)
+                    setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
+                }
+            }
+            val matched = codecs
+                .filter { it.isEncoder == encoder && !it.isAlias && target.mime in it.supportedTypes }
+                .filter {
+                    runCatching {
+                        it.getCapabilitiesForType(target.mime).isFormatSupported(base1080)
+                    }.getOrDefault(false)
+                }
+                .sortedWith(
+                    compareByDescending<MediaCodecInfo> { it.isHardwareAccelerated }
+                        .thenByDescending { supportsLowLatency(it, target.mime) }
+                        .thenByDescending { supports4k(it, target.mime) },
+                )
+
+            for (info in matched) {
+                val (maxW, maxH) = maxSupportedResolution(info, target.mime)
+                arr.put(
+                    JSONObject()
+                        .put("codec", target.id)
+                        .put("name", info.name)
+                        .put("hardware", info.isHardwareAccelerated)
+                        .put("low_latency", supportsLowLatency(info, target.mime))
+                        .put("max_width", maxW)
+                        .put("max_height", maxH)
+                        .put("encoder", encoder),
+                )
+            }
+        }
+    }
+
     private fun supportsLowLatency(info: MediaCodecInfo, mime: String): Boolean {
         if (Build.VERSION.SDK_INT < 30) return false
         return runCatching {

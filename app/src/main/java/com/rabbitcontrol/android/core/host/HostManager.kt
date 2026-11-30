@@ -185,6 +185,7 @@ class HostManager(
         val enc = HostScreenEncoder(projection, density)
         screenEncoder = enc
         Log.i("RC_DIAG", "HostManager MediaProjection ready density=$density")
+        HostWallpaperCapture.captureAndCache(context)
         val pending = pendingStartEncoderCmd
         if (pending != null) {
             pendingStartEncoderCmd = null
@@ -194,6 +195,7 @@ class HostManager(
                 height = pending.optInt("height", 2400),
                 fps = pending.optInt("fps", 60),
                 bitrateBps = pending.optInt("bitrate_bps", DEFAULT_AUTO_START_BITRATE_BPS),
+                codecName = pending.optString("codec", "h264"),
             )
         }
     }
@@ -498,6 +500,7 @@ class HostManager(
                     height = cmd.optInt("height", 2400),
                     fps = cmd.optInt("fps", 60),
                     bitrateBps = cmd.optInt("bitrate_bps", DEFAULT_AUTO_START_BITRATE_BPS),
+                    codecName = cmd.optString("codec", "h264"),
                 )
             }
             "stop" -> {

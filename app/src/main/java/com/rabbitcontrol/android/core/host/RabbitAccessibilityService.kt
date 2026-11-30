@@ -121,6 +121,27 @@ class RabbitAccessibilityService : AccessibilityService() {
 
     fun handleKey(scancode: Int, pressed: Boolean, modifiers: Int) {
         if (!pressed) return
+        val ctrl = (modifiers and 0x44) != 0
+        if (ctrl) {
+            val focused = findFocusedEditableNode()
+            if (focused != null) {
+                when (scancode) {
+                    0x1E -> {
+                        val len = editableText(focused).length
+                        val args = Bundle().apply {
+                            putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, 0)
+                            putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, len)
+                        }
+                        focused.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, args)
+                    } // Ctrl+A
+                    0x2E -> focused.performAction(AccessibilityNodeInfo.ACTION_COPY)       // Ctrl+C
+                    0x2F -> focused.performAction(AccessibilityNodeInfo.ACTION_PASTE)      // Ctrl+V
+                    0x2D -> focused.performAction(AccessibilityNodeInfo.ACTION_CUT)        // Ctrl+X
+                }
+                focused.recycle()
+            }
+            return
+        }
         when (scancode) {
             0x01 -> {
                 performGlobalAction(GLOBAL_ACTION_BACK)
@@ -136,7 +157,7 @@ class RabbitAccessibilityService : AccessibilityService() {
                     if (Build.VERSION.SDK_INT >= 30) {
                         focused.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
                     } else {
-                        appendTextToNode(focused, "\n")
+                        insertTextIntoNode(focused, "\n")
                     }
                     focused.recycle()
                 }
@@ -145,22 +166,36 @@ class RabbitAccessibilityService : AccessibilityService() {
             0x0E -> { // Backspace
                 val focused = findFocusedEditableNode()
                 if (focused != null) {
-                    val cur = focused.text?.toString().orEmpty()
-                    if (cur.isNotEmpty()) {
-                        val bundle = Bundle().apply {
-                            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, cur.dropLast(1))
-                        }
-                        focused.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, bundle)
-                    }
+                    deleteTextInNode(focused, forward = false)
                     focused.recycle()
                 }
+                return
+            }
+            0x53 -> { // Delete
+                val focused = findFocusedEditableNode()
+                if (focused != null) {
+                    deleteTextInNode(focused, forward = true)
+                    focused.recycle()
+                }
+                return
+            }
+            0x0F -> { // Tab
+                val focused = findFocusedEditableNode()
+                if (focused != null) {
+                    insertTextIntoNode(focused, "\t")
+                    focused.recycle()
+                }
+                return
+            }
+            0x67, 0x6C, 0x69, 0x6A -> { // Linux arrow key scancodes
+                moveCursor(scancode)
                 return
             }
         }
         val shifted = (modifiers and 0x22) != 0
         val ch = scancodeToAscii(scancode, shifted) ?: return
         val focused = findFocusedEditableNode() ?: return
-        appendTextToNode(focused, ch.toString())
+        insertTextIntoNode(focused, ch.toString())
         focused.recycle()
     }
 
@@ -170,19 +205,105 @@ class RabbitAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun appendTextToNode(node: AccessibilityNodeInfo, suffix: String) {
-        val existing = node.text?.toString().orEmpty()
-        val bundle = Bundle().apply {
-            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, existing + suffix)
+    private fun editableText(node: AccessibilityNodeInfo): String {
+        if (node.isShowingHintText) return ""
+        return node.text?.toString().orEmpty()
+    }
+
+    private fun selectionRange(node: AccessibilityNodeInfo, text: String): Pair<Int, Int> {
+        var start = node.textSelectionStart
+        var end = node.textSelectionEnd
+        if (start < 0 || end < 0 || start > text.length || end > text.length) {
+            start = text.length
+            end = text.length
         }
-        node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, bundle)
+        if (end < start) {
+            val tmp = start
+            start = end
+            end = tmp
+        }
+        return start to end
+    }
+
+    private fun setNodeTextOrPaste(node: AccessibilityNodeInfo, text: String, inserted: String): Boolean {
+        val bundle = Bundle().apply {
+            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+        }
+        if (node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, bundle)) return true
+
+        // WebView/Flutter/custom-editor fallback: select-all then paste only the inserted text.
+        // This is deliberately narrow and never overwrites the user's system clipboard with the
+        // full editor contents.
+        if (inserted.isEmpty()) return false
+        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+            ?: return false
+        val previous = runCatching { cm.primaryClip }.getOrNull()
+        return try {
+            cm.setPrimaryClip(android.content.ClipData.newPlainText("rabbitcontrol-input", inserted))
+            node.performAction(AccessibilityNodeInfo.ACTION_PASTE)
+        } finally {
+            if (previous != null) runCatching { cm.setPrimaryClip(previous) }
+        }
+    }
+
+    private fun insertTextIntoNode(node: AccessibilityNodeInfo, inserted: String) {
+        val cur = editableText(node)
+        val (selStart, selEnd) = selectionRange(node, cur)
+        val next = cur.substring(0, selStart) + inserted + cur.substring(selEnd)
+        setNodeTextOrPaste(node, next, inserted)
+    }
+
+    private fun deleteTextInNode(node: AccessibilityNodeInfo, forward: Boolean) {
+        val cur = editableText(node)
+        if (cur.isEmpty()) return
+        val (selStart, selEnd) = selectionRange(node, cur)
+        val next = when {
+            selEnd > selStart -> cur.substring(0, selStart) + cur.substring(selEnd)
+            forward && selEnd < cur.length -> cur.removeRange(selEnd, selEnd + 1)
+            !forward && selStart > 0 -> cur.removeRange(selStart - 1, selStart)
+            else -> cur
+        }
+        if (next != cur) setNodeTextOrPaste(node, next, "")
+    }
+
+    private fun moveCursor(scancode: Int) {
+        val node = findFocusedEditableNode() ?: return
+        val cur = editableText(node)
+        val (selStart, selEnd) = selectionRange(node, cur)
+        val pos = when (scancode) {
+            0x69 -> (selStart - 1).coerceAtLeast(0)       // left
+            0x6A -> (selEnd + 1).coerceAtMost(cur.length) // right
+            else -> selEnd
+        }
+        val args = Bundle().apply {
+            putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, pos)
+            putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, pos)
+        }
+        node.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, args)
+        node.recycle()
+    }
+
+    private fun appendTextToNode(node: AccessibilityNodeInfo, suffix: String) {
+        insertTextIntoNode(node, suffix)
     }
 
     private fun findFocusedEditableNode(): AccessibilityNodeInfo? {
-        val root = rootInActiveWindow ?: return null
-        val focus = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
-        if (focus != null && focus.isEditable) return focus
-        focus?.recycle()
+        val root = rootInActiveWindow
+        if (root != null) {
+            val focus = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+            if (focus != null && focus.isEditable) return focus
+            focus?.recycle()
+        }
+
+        // Multi-window / IME fallback: scan interactive windows for an editable input focus.
+        if (Build.VERSION.SDK_INT >= 21) {
+            windows?.forEach { win ->
+                val winRoot = runCatching { win.root }.getOrNull() ?: return@forEach
+                val focus = winRoot.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+                if (focus != null && focus.isEditable) return focus
+                focus?.recycle()
+            }
+        }
         return null
     }
 
@@ -262,6 +383,10 @@ class RabbitAccessibilityService : AccessibilityService() {
         0x35 -> if (shifted) '?' else '/'
         0x27 -> if (shifted) ':' else ';'
         0x28 -> if (shifted) '"' else '\''
+        0x1A -> if (shifted) '{' else '['
+        0x1B -> if (shifted) '}' else ']'
+        0x2B -> if (shifted) '|' else '\\'
+        0x29 -> if (shifted) '~' else '`'
         else -> null
     }
 

@@ -6,7 +6,7 @@ package com.rabbitcontrol.android.core.host
  * Aligns with `rabbitcontrol-core v0.2.14+` pacing expectations:
  * - Converges peak encoder overshoot (> 1.35x target ceiling) back within budget.
  * - Steps bitrate down during static / low-motion windows or idle frames to save bandwidth.
- * - Immediately restores full target ceiling on IDR requests or burst motion frames.
+ * - Restores target ceiling on real motion bursts, without turning every IDR into a rate spike.
  */
 internal class HostBitrateController {
     companion object {
@@ -68,12 +68,9 @@ internal class HostBitrateController {
     }
 
     fun onIdrRequested(nowMs: Long): Int? {
+        // An IDR is a decoder-recovery event, not evidence of sustained motion. Restoring the
+        // full ceiling here used to turn every requested keyframe into a bandwidth spike.
         consecutiveLowMotionWindows = 0
-        if (!peakThrottled && appliedBps < ceilingBps) {
-            appliedBps = ceilingBps
-            resetWindow(nowMs)
-            return appliedBps
-        }
         return null
     }
 
@@ -108,7 +105,7 @@ internal class HostBitrateController {
         val singleFrameBurstThreshold = (ceilingBps.toLong() / (fps.coerceAtLeast(10) * 8L)) * 3L / 4L
         if (!peakThrottled &&
             appliedBps < ceilingBps &&
-            (isKeyframe || sizeBytes.toLong() >= singleFrameBurstThreshold)
+            (!isKeyframe && sizeBytes.toLong() >= singleFrameBurstThreshold)
         ) {
             consecutiveLowMotionWindows = 0
             appliedBps = ceilingBps

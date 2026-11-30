@@ -52,9 +52,10 @@ class HostBitrateControllerTest {
         val idleDown = ctrl.onIdleTick(nowMs = 13_600L)
         assertEquals(4_000_000, idleDown)
 
-        // IDR request restores full ceiling immediately
-        assertEquals(10_000_000, ctrl.onIdrRequested(nowMs = 13_700L))
-        assertNull(ctrl.onIdrRequested(nowMs = 13_750L))
+        // IDR is decoder recovery, not motion evidence: it must not restore the ceiling or
+        // create a bandwidth spike.
+        assertNull(ctrl.onIdrRequested(nowMs = 13_700L))
+        assertEquals(4_000_000, ctrl.appliedBps)
     }
 
     @Test

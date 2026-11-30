@@ -268,6 +268,7 @@ class SessionManager(
             .put("toolsOnly", toolsOnly)
             .put("audioEnabled", prefs.audioEnabledDefault)
             .put("clipboardEnabled", prefs.clipboardEnabledDefault)
+            .put("stillRefinementEnabled", prefs.stillRefinementEnabled)
         if (!password.isNullOrEmpty()) req.put("password", password)
 
         val result = runCatching {

@@ -38,17 +38,21 @@ class HostScreenEncoder(
     private var currentHeight = 0
     private var currentFps = 60
     private var currentBitrate = DEFAULT_AUTO_START_BITRATE_BPS
+    private var currentCodec = "h264"
+    private var lastIdrRequestMs = 0L
     private val bitrateController = HostBitrateController()
 
-    fun startOrReconfigure(width: Int, height: Int, fps: Int, bitrateBps: Int) {
+    fun startOrReconfigure(width: Int, height: Int, fps: Int, bitrateBps: Int, codecName: String = "h264") {
         val w = (width.coerceAtLeast(2)) and 1.inv()
         val h = (height.coerceAtLeast(2)) and 1.inv()
         val targetFps = fps.coerceIn(10, 120)
         val targetBitrate = HostBitrateController.clampCeiling(bitrateBps)
+        val targetCodec = codecName.lowercase().ifBlank { "h264" }
+        val mime = if (targetCodec == "hevc") MediaFormat.MIMETYPE_VIDEO_HEVC else MediaFormat.MIMETYPE_VIDEO_AVC
         val nowMs = SystemClock.elapsedRealtime()
 
         synchronized(lock) {
-            if (active && codec != null && w == currentWidth && h == currentHeight && targetFps == currentFps) {
+            if (active && codec != null && w == currentWidth && h == currentHeight && targetFps == currentFps && targetCodec == currentCodec) {
                 bitrateController.setCeiling(targetBitrate, nowMs)?.let { applyBitrateLocked(it) }
                 requestIdrLocked()
                 return
@@ -58,35 +62,45 @@ class HostScreenEncoder(
             currentWidth = w
             currentHeight = h
             currentFps = targetFps
+            currentCodec = targetCodec
             currentBitrate = bitrateController.reset(targetBitrate, targetFps, nowMs)
             csdBuffer = null
 
-            val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, w, h).apply {
+            val format = MediaFormat.createVideoFormat(mime, w, h).apply {
                 setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
                 setInteger(MediaFormat.KEY_BIT_RATE, targetBitrate)
                 setInteger(MediaFormat.KEY_FRAME_RATE, targetFps)
                 setInteger(MediaFormat.KEY_OPERATING_RATE, targetFps)
-                setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
-                // CBR + closed-loop HostBitrateController keeps peak overshoot converged within ~1.35x
-                // ceiling and steps down bitrate during static/low-motion scenes; B=0 avoids reorder latency.
-                setInteger(MediaFormat.KEY_BITRATE_MODE, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR)
+                // Long GOP: keyframes are requested on demand by the native core when a client
+                // joins or loss is detected. Periodic 2s IDRs cause predictable bandwidth spikes.
+                setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 30)
+                // VBR lets static scenes collapse toward zero; configure falls back to CBR below
+                // for firmware whose surface encoder rejects VBR.
+                setInteger(MediaFormat.KEY_BITRATE_MODE, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR)
                 setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)
                 if (Build.VERSION.SDK_INT >= 30) {
                     setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
                 }
+                if (Build.VERSION.SDK_INT >= 31) {
+                    runCatching { setInteger(MediaFormat.KEY_VIDEO_QP_I_MIN, 14) }
+                    runCatching { setInteger(MediaFormat.KEY_VIDEO_QP_P_MIN, 18) }
+                }
                 setInteger(MediaFormat.KEY_PRIORITY, 0)
             }
 
-            val enc = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+            val enc = MediaCodec.createEncoderByType(mime)
             try {
                 enc.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
             } catch (err: Throwable) {
                 Log.w("RC_DIAG", "HostScreenEncoder low-latency configure fallback: ${err.message}")
-                val basicFmt = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, w, h).apply {
+                val basicFmt = MediaFormat.createVideoFormat(mime, w, h).apply {
                     setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
                     setInteger(MediaFormat.KEY_BIT_RATE, targetBitrate)
                     setInteger(MediaFormat.KEY_FRAME_RATE, targetFps)
                     setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
+                }
+                if (Build.VERSION.SDK_INT >= 21) {
+                    runCatching { basicFmt.setInteger(MediaFormat.KEY_BITRATE_MODE, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR) }
                 }
                 enc.configure(basicFmt, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
             }
@@ -117,7 +131,7 @@ class HostScreenEncoder(
             drainThread = thread(name = "rc-host-enc-drain") {
                 drainLoop(enc)
             }
-            Log.i("RC_DIAG", "HostScreenEncoder started ${w}x${h}@${targetFps}fps bitrate=$targetBitrate")
+            Log.i("RC_DIAG", "HostScreenEncoder started ${w}x${h}@${targetFps}fps bitrate=$targetBitrate codec=$targetCodec")
         }
     }
 
@@ -162,7 +176,9 @@ class HostScreenEncoder(
     }
 
     private fun requestIdrLocked() {
-        bitrateController.onIdrRequested(SystemClock.elapsedRealtime())?.let { applyBitrateLocked(it) }
+        val nowMs = SystemClock.elapsedRealtime()
+        if (nowMs - lastIdrRequestMs < 500L) return
+        lastIdrRequestMs = nowMs
         val enc = codec ?: return
         runCatching {
             val bundle = Bundle().apply {
