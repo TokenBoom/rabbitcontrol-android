@@ -180,23 +180,29 @@ class HostManager(
     }
 
     fun onMediaProjectionReady(projection: MediaProjection) {
-        val (_, _, density) = queryDisplayMetrics()
+        val (screenW, screenH, density) = queryDisplayMetrics()
         screenEncoder?.releaseAll()
         val enc = HostScreenEncoder(projection, density)
         screenEncoder = enc
         Log.i("RC_DIAG", "HostManager MediaProjection ready density=$density")
-        HostWallpaperCapture.captureAndCache(context)
         val pending = pendingStartEncoderCmd
-        if (pending != null) {
-            pendingStartEncoderCmd = null
-            Log.i("RC_DIAG", "HostManager replaying early encoder start cmd")
-            enc.startOrReconfigure(
-                width = pending.optInt("width", 1080),
-                height = pending.optInt("height", 2400),
-                fps = pending.optInt("fps", 60),
-                bitrateBps = pending.optInt("bitrate_bps", DEFAULT_AUTO_START_BITRATE_BPS),
-                codecName = pending.optString("codec", "h264"),
-            )
+        pendingStartEncoderCmd = null
+        scope.launch {
+            // Cache a screen preview before any controller asks for it (DisplayControlMsg::Wallpaper);
+            // the native core reads the cache when the hardware video session starts.
+            if (pending == null) {
+                HostWallpaperCapture.cacheJpeg(enc.captureScreenPreviewJpeg(screenW, screenH))
+            }
+            if (pending != null && screenEncoder === enc && !enc.isEncoding()) {
+                Log.i("RC_DIAG", "HostManager replaying early encoder start cmd")
+                enc.startOrReconfigure(
+                    width = pending.optInt("width", 1080),
+                    height = pending.optInt("height", 2400),
+                    fps = pending.optInt("fps", 60),
+                    bitrateBps = pending.optInt("bitrate_bps", DEFAULT_AUTO_START_BITRATE_BPS),
+                    codecName = pending.optString("codec", "h264"),
+                )
+            }
         }
     }
 
@@ -378,9 +384,11 @@ class HostManager(
         pollJob?.cancel()
         pollJob = scope.launch {
             while (isActive) {
+                var busy = false
                 runCatching {
                     val raw = Core.pollHostEvents()
                     if (raw != null) {
+                        busy = true
                         val payload = JSONObject(raw)
                         payload.optJSONArray("updates")?.let { updates ->
                             for (i in 0 until updates.length()) {
@@ -401,7 +409,8 @@ class HostManager(
                 }.onFailure { err ->
                     Log.w("RC_DIAG", "pollHostEvents error: ${err.message}")
                 }
-                delay(16L)
+                // Input latency is bounded by this poll: drain back-to-back while events flow.
+                delay(if (busy) 1L else 4L)
             }
         }
     }

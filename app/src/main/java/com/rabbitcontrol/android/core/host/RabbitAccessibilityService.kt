@@ -7,6 +7,8 @@ import android.content.Context
 import android.graphics.Path
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.util.DisplayMetrics
 import android.view.WindowManager
@@ -33,8 +35,15 @@ class RabbitAccessibilityService : AccessibilityService() {
     private var leftButtonDown = false
     private var downX = 0f
     private var downY = 0f
-    private var downTimeMs = 0L
-    private var dragPath: Path? = null
+
+    // Live drag: the stroke is streamed to the system as chained continueStroke() segments
+    // while the controller moves the mouse, instead of being replayed after button release.
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var activeStroke: GestureDescription.StrokeDescription? = null
+    private var strokeInFlight = false
+    private var strokeEndX = 0f
+    private var strokeEndY = 0f
+    private var releasePending = false
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -61,33 +70,33 @@ class RabbitAccessibilityService : AccessibilityService() {
 
     fun handleMouseMove(normX: Int, normY: Int) {
         val (px, py) = denormalize(normX, normY)
-        cursorX = px
-        cursorY = py
-        if (leftButtonDown) {
-            dragPath?.lineTo(px, py)
+        mainHandler.post {
+            cursorX = px
+            cursorY = py
+            if (!leftButtonDown) return@post
+            if (activeStroke == null) {
+                if (hypot(px - downX, py - downY) >= TAP_SLOP_PX) startDragStroke()
+            } else if (!strokeInFlight) {
+                dispatchDragSegment(final = false)
+            }
         }
     }
 
     fun handleMouseButton(button: Int, pressed: Boolean) {
         when (button) {
-            0 -> { // Left button -> tap or drag stroke
+            0 -> mainHandler.post { // Left button -> tap or live drag stroke
                 if (pressed) {
                     leftButtonDown = true
+                    releasePending = false
                     downX = cursorX
                     downY = cursorY
-                    downTimeMs = System.currentTimeMillis()
-                    dragPath = Path().apply { moveTo(downX, downY) }
                 } else if (leftButtonDown) {
                     leftButtonDown = false
-                    val path = dragPath
-                    dragPath = null
-                    val dist = hypot(cursorX - downX, cursorY - downY)
-                    if (dist < 18f || path == null) {
+                    if (activeStroke == null) {
                         dispatchTap(cursorX, cursorY)
                     } else {
-                        path.lineTo(cursorX, cursorY)
-                        val dur = (System.currentTimeMillis() - downTimeMs).coerceIn(110L, 1200L)
-                        dispatchPath(path, dur)
+                        releasePending = true
+                        if (!strokeInFlight) dispatchDragSegment(final = true)
                     }
                 }
             }
@@ -104,6 +113,10 @@ class RabbitAccessibilityService : AccessibilityService() {
     }
 
     fun handleMouseWheel(delta: Int, horizontal: Boolean) {
+        mainHandler.post { doMouseWheel(delta, horizontal) }
+    }
+
+    private fun doMouseWheel(delta: Int, horizontal: Boolean) {
         if (delta == 0) return
         val (w, h) = screenSizePx()
         val step = (delta.coerceIn(-8, 8) * 110f)
@@ -120,8 +133,13 @@ class RabbitAccessibilityService : AccessibilityService() {
     }
 
     fun handleKey(scancode: Int, pressed: Boolean, modifiers: Int) {
+        // Same thread as taps: a click that focuses a field must land before the next keystroke.
+        mainHandler.post { doKey(scancode, pressed, modifiers) }
+    }
+
+    private fun doKey(scancode: Int, pressed: Boolean, modifiers: Int) {
         if (!pressed) return
-        val ctrl = (modifiers and 0x44) != 0
+        val ctrl = (modifiers and 0x11) != 0
         if (ctrl) {
             val focused = findFocusedEditableNode()
             if (focused != null) {
@@ -171,7 +189,7 @@ class RabbitAccessibilityService : AccessibilityService() {
                 }
                 return
             }
-            0x53 -> { // Delete
+            0xE053 -> { // Delete
                 val focused = findFocusedEditableNode()
                 if (focused != null) {
                     deleteTextInNode(focused, forward = true)
@@ -187,7 +205,7 @@ class RabbitAccessibilityService : AccessibilityService() {
                 }
                 return
             }
-            0x67, 0x6C, 0x69, 0x6A -> { // Linux arrow key scancodes
+            0xE048, 0xE050, 0xE04B, 0xE04D -> { // Set-1 extended arrow scancodes
                 moveCursor(scancode)
                 return
             }
@@ -271,8 +289,8 @@ class RabbitAccessibilityService : AccessibilityService() {
         val cur = editableText(node)
         val (selStart, selEnd) = selectionRange(node, cur)
         val pos = when (scancode) {
-            0x69 -> (selStart - 1).coerceAtLeast(0)       // left
-            0x6A -> (selEnd + 1).coerceAtMost(cur.length) // right
+            0xE04B -> (selStart - 1).coerceAtLeast(0)     // left
+            0xE04D -> (selEnd + 1).coerceAtMost(cur.length) // right
             else -> selEnd
         }
         val args = Bundle().apply {
@@ -291,7 +309,7 @@ class RabbitAccessibilityService : AccessibilityService() {
         val root = rootInActiveWindow
         if (root != null) {
             val focus = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
-            if (focus != null && focus.isEditable) return focus
+            if (focus != null && focus.refresh() && focus.isEditable) return focus
             focus?.recycle()
         }
 
@@ -300,11 +318,74 @@ class RabbitAccessibilityService : AccessibilityService() {
             windows?.forEach { win ->
                 val winRoot = runCatching { win.root }.getOrNull() ?: return@forEach
                 val focus = winRoot.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
-                if (focus != null && focus.isEditable) return focus
+                if (focus != null && focus.refresh() && focus.isEditable) return focus
                 focus?.recycle()
             }
         }
         return null
+    }
+
+    private fun startDragStroke() {
+        val path = Path().apply {
+            moveTo(downX, downY)
+            lineTo(cursorX, cursorY)
+        }
+        val stroke = GestureDescription.StrokeDescription(path, 0L, DRAG_SEGMENT_MS, true)
+        strokeEndX = cursorX
+        strokeEndY = cursorY
+        sendStroke(stroke, final = false)
+    }
+
+    private fun dispatchDragSegment(final: Boolean) {
+        val prev = activeStroke ?: return
+        var tx = cursorX
+        var ty = cursorY
+        if (tx == strokeEndX && ty == strokeEndY) {
+            if (!final) return
+            tx += 0.5f // continueStroke needs a non-empty path to end the gesture
+        }
+        val path = Path().apply {
+            moveTo(strokeEndX, strokeEndY)
+            lineTo(tx, ty)
+        }
+        val stroke = runCatching { prev.continueStroke(path, 0L, DRAG_SEGMENT_MS, !final) }.getOrNull()
+        if (stroke == null) {
+            resetDragStroke()
+            return
+        }
+        strokeEndX = tx
+        strokeEndY = ty
+        sendStroke(stroke, final)
+    }
+
+    private fun sendStroke(stroke: GestureDescription.StrokeDescription, final: Boolean) {
+        activeStroke = stroke
+        strokeInFlight = true
+        val gesture = GestureDescription.Builder().addStroke(stroke).build()
+        val ok = dispatchGesture(gesture, object : GestureResultCallback() {
+            override fun onCompleted(gestureDescription: GestureDescription?) {
+                strokeInFlight = false
+                when {
+                    final -> resetDragStroke()
+                    releasePending -> dispatchDragSegment(final = true)
+                    cursorX != strokeEndX || cursorY != strokeEndY -> dispatchDragSegment(final = false)
+                }
+            }
+
+            override fun onCancelled(gestureDescription: GestureDescription?) {
+                resetDragStroke()
+                // Restart from the current point if the button is still held.
+                downX = cursorX
+                downY = cursorY
+            }
+        }, mainHandler)
+        if (!ok) resetDragStroke()
+    }
+
+    private fun resetDragStroke() {
+        activeStroke = null
+        strokeInFlight = false
+        releasePending = false
     }
 
     private fun dispatchTap(x: Float, y: Float) {
@@ -394,6 +475,9 @@ class RabbitAccessibilityService : AccessibilityService() {
         @Volatile
         var instance: RabbitAccessibilityService? = null
             private set
+
+        private const val TAP_SLOP_PX = 18f
+        private const val DRAG_SEGMENT_MS = 16L
 
         private val _isConnected = MutableStateFlow(false)
         val isConnected: StateFlow<Boolean> = _isConnected.asStateFlow()
