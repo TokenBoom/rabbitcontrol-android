@@ -65,6 +65,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextAlign
@@ -404,6 +405,109 @@ fun RabbitTextField(
     visualTransformation: VisualTransformation? = null,
     textStyle: TextStyle = LocalTextStyle.current,
 ) {
+    RabbitTextFieldContainer(
+        placeholder = placeholder,
+        modifier = modifier,
+        label = label,
+        trailingIcon = trailingIcon,
+        isPassword = isPassword,
+        visualTransformation = visualTransformation,
+        keyboardType = keyboardType,
+        keyboardOptions = keyboardOptions,
+    ) { placeholderContent, effectiveTrailing, effectiveVisual, effectiveKeyboardOptions ->
+        OutlinedTextField(
+            value = value,
+            onValueChange = onValueChange,
+            placeholder = placeholderContent,
+            leadingIcon = leadingIcon,
+            trailingIcon = effectiveTrailing,
+            singleLine = singleLine,
+            textStyle = textStyle,
+            visualTransformation = effectiveVisual,
+            keyboardOptions = effectiveKeyboardOptions,
+            keyboardActions = keyboardActions,
+            shape = RoundedCornerShape(RabbitRadius.Md),
+            colors = rabbitTextFieldColors(),
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+}
+
+@Composable
+fun RabbitTextField(
+    value: TextFieldValue,
+    onValueChange: (TextFieldValue) -> Unit,
+    placeholder: String,
+    modifier: Modifier = Modifier,
+    label: String? = null,
+    leadingIcon: (@Composable () -> Unit)? = null,
+    trailingIcon: (@Composable () -> Unit)? = null,
+    isPassword: Boolean = false,
+    singleLine: Boolean = true,
+    keyboardType: KeyboardType = KeyboardType.Text,
+    keyboardOptions: KeyboardOptions? = null,
+    keyboardActions: KeyboardActions = KeyboardActions.Default,
+    visualTransformation: VisualTransformation? = null,
+    textStyle: TextStyle = LocalTextStyle.current,
+) {
+    RabbitTextFieldContainer(
+        placeholder = placeholder,
+        modifier = modifier,
+        label = label,
+        trailingIcon = trailingIcon,
+        isPassword = isPassword,
+        visualTransformation = visualTransformation,
+        keyboardType = keyboardType,
+        keyboardOptions = keyboardOptions,
+    ) { placeholderContent, effectiveTrailing, effectiveVisual, effectiveKeyboardOptions ->
+        OutlinedTextField(
+            value = value,
+            onValueChange = onValueChange,
+            placeholder = placeholderContent,
+            leadingIcon = leadingIcon,
+            trailingIcon = effectiveTrailing,
+            singleLine = singleLine,
+            textStyle = textStyle,
+            visualTransformation = effectiveVisual,
+            keyboardOptions = effectiveKeyboardOptions,
+            keyboardActions = keyboardActions,
+            shape = RoundedCornerShape(RabbitRadius.Md),
+            colors = rabbitTextFieldColors(),
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+}
+
+@Composable
+private fun rabbitTextFieldColors() = LocalRabbitPalette.current.let { palette ->
+    OutlinedTextFieldDefaults.colors(
+        focusedTextColor = palette.text,
+        unfocusedTextColor = palette.text,
+        focusedContainerColor = if (palette.isDark) palette.surfaceSubtle else Color.White,
+        unfocusedContainerColor = if (palette.isDark) palette.field else Color(0xFFFAFAFA),
+        focusedBorderColor = palette.primary,
+        unfocusedBorderColor = palette.lineStrong,
+        cursorColor = palette.primary,
+    )
+}
+
+@Composable
+private fun RabbitTextFieldContainer(
+    placeholder: String,
+    modifier: Modifier,
+    label: String?,
+    trailingIcon: (@Composable () -> Unit)?,
+    isPassword: Boolean,
+    visualTransformation: VisualTransformation?,
+    keyboardType: KeyboardType,
+    keyboardOptions: KeyboardOptions?,
+    fieldContent: @Composable (
+        placeholderContent: @Composable () -> Unit,
+        effectiveTrailing: (@Composable () -> Unit)?,
+        effectiveVisual: VisualTransformation,
+        effectiveKeyboardOptions: KeyboardOptions,
+    ) -> Unit,
+) {
     val palette = LocalRabbitPalette.current
     var passwordVisible by remember(isPassword) { mutableStateOf(false) }
     val effectiveTrailingIcon: (@Composable () -> Unit)? = when {
@@ -426,6 +530,14 @@ fun RabbitTextField(
         }
         else -> null
     }
+    val effectiveVisual = visualTransformation
+        ?: if (isPassword && !passwordVisible) PasswordVisualTransformation() else VisualTransformation.None
+    val effectiveKeyboardOptions = keyboardOptions ?: KeyboardOptions(
+        keyboardType = if (isPassword) KeyboardType.Password else keyboardType,
+    )
+    val placeholderContent: @Composable () -> Unit = {
+        Text(placeholder, color = palette.muted, fontSize = 14.sp)
+    }
     Column(modifier = modifier.fillMaxWidth()) {
         if (!label.isNullOrBlank()) {
             Text(
@@ -436,33 +548,11 @@ fun RabbitTextField(
             )
             Spacer(modifier = Modifier.height(6.dp))
         }
-        OutlinedTextField(
-            value = value,
-            onValueChange = onValueChange,
-            placeholder = {
-                Text(placeholder, color = palette.muted, fontSize = 14.sp)
-            },
-            leadingIcon = leadingIcon,
-            trailingIcon = effectiveTrailingIcon,
-            singleLine = singleLine,
-            textStyle = textStyle,
-            visualTransformation = visualTransformation
-                ?: if (isPassword && !passwordVisible) PasswordVisualTransformation() else VisualTransformation.None,
-            keyboardOptions = keyboardOptions ?: KeyboardOptions(
-                keyboardType = if (isPassword) KeyboardType.Password else keyboardType,
-            ),
-            keyboardActions = keyboardActions,
-            shape = RoundedCornerShape(RabbitRadius.Md),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedTextColor = palette.text,
-                unfocusedTextColor = palette.text,
-                focusedContainerColor = if (palette.isDark) palette.surfaceSubtle else Color.White,
-                unfocusedContainerColor = if (palette.isDark) palette.field else Color(0xFFFAFAFA),
-                focusedBorderColor = palette.primary,
-                unfocusedBorderColor = palette.lineStrong,
-                cursorColor = palette.primary,
-            ),
-            modifier = Modifier.fillMaxWidth(),
+        fieldContent(
+            placeholderContent,
+            effectiveTrailingIcon,
+            effectiveVisual,
+            effectiveKeyboardOptions,
         )
     }
 }

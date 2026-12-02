@@ -105,15 +105,13 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.OffsetMapping
-import androidx.compose.ui.text.input.TransformedText
-import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -1422,38 +1420,6 @@ private enum class AssistQuickTab(
         get() = AppStrings.get(labelRes, defaultLabel)
 }
 
-private class DeviceCodeVisualTransformation : VisualTransformation {
-    override fun filter(text: AnnotatedString): TransformedText {
-        val digits = text.text.filter { it.isDigit() }.take(9)
-        val out = buildString {
-            digits.forEachIndexed { idx, ch ->
-                if (idx == 3 || idx == 6) append(' ')
-                append(ch)
-            }
-        }
-        val offsetMapping = object : OffsetMapping {
-            override fun originalToTransformed(offset: Int): Int {
-                val transformed = when {
-                    offset <= 3 -> offset
-                    offset <= 6 -> offset + 1
-                    else -> offset + 2
-                }
-                return transformed.coerceIn(0, out.length)
-            }
-
-            override fun transformedToOriginal(offset: Int): Int {
-                val original = when {
-                    offset <= 3 -> offset
-                    offset <= 7 -> offset - 1
-                    else -> offset - 2
-                }
-                return original.coerceIn(0, digits.length)
-            }
-        }
-        return TransformedText(AnnotatedString(out), offsetMapping)
-    }
-}
-
 @Composable
 private fun AssistTab(
     viewModel: HomeViewModel,
@@ -1465,6 +1431,18 @@ private fun AssistTab(
     val devices by viewModel.devices.collectAsStateWithLifecycle()
     val recent by viewModel.recentTargets.collectAsStateWithLifecycle()
     val favorites by viewModel.favoriteTargets.collectAsStateWithLifecycle()
+
+    var fieldValue by remember {
+        val initial = DeviceCodeInputFormatter.formatDigits(input)
+        mutableStateOf(TextFieldValue(initial, TextRange(initial.length)))
+    }
+    LaunchedEffect(input) {
+        val currentDigits = fieldValue.text.filter(Char::isDigit).take(DeviceCodeInputFormatter.MAX_DIGITS)
+        if (input != currentDigits) {
+            val formatted = DeviceCodeInputFormatter.formatDigits(input)
+            fieldValue = TextFieldValue(formatted, TextRange(formatted.length))
+        }
+    }
 
     val validRecent = remember(recent) {
         recent.filter { !it.contains(':') && it.filter(Char::isDigit).length == 9 }
@@ -1496,12 +1474,17 @@ private fun AssistTab(
 
             Spacer(modifier = Modifier.height(16.dp))
             RabbitTextField(
-                value = input,
-                onValueChange = { viewModel.updateAssistInput(it) },
+                value = fieldValue,
+                onValueChange = { incoming ->
+                    val (digits, nextFieldValue) = DeviceCodeInputFormatter.applyEdit(fieldValue, incoming)
+                    fieldValue = nextFieldValue
+                    if (digits != input) {
+                        viewModel.updateAssistInput(digits)
+                    }
+                },
                 label = stringResource(R.string.home_assist_code_label),
                 placeholder = stringResource(R.string.home_assist_code_hint),
                 keyboardType = KeyboardType.Number,
-                visualTransformation = remember { DeviceCodeVisualTransformation() },
                 textStyle = TextStyle(
                     fontFamily = FontFamily.Monospace,
                     fontSize = 18.sp,
