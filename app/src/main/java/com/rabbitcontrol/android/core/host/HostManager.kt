@@ -122,7 +122,9 @@ class HostManager(
         scope.launch {
             NativeRuntimeBootstrap.ensureReady(context)
             val (screenW, screenH, _) = queryDisplayMetrics()
-            Core.setHostScreenMetrics(screenW, screenH)
+            val (streamW, streamH) = capHostStreamResolution(screenW, screenH)
+            Log.i("RC_DIAG", "HostManager screenMetrics physical=${screenW}x${screenH} stream=${streamW}x${streamH}")
+            Core.setHostScreenMetrics(streamW, streamH)
 
             val effectiveMode = if (authMode == HostAuthMode.FixedPassword && fixedPw.isEmpty()) {
                 HostAuthMode.TempCode

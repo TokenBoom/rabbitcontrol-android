@@ -6,6 +6,7 @@ import android.graphics.PixelFormat
 import android.media.ImageReader
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
+import android.media.MediaCodecList
 import android.media.MediaFormat
 import android.media.projection.MediaProjection
 import android.os.Build
@@ -15,6 +16,7 @@ import android.util.Log
 import android.view.Surface
 import com.rabbitcontrol.android.core.nativebridge.DEFAULT_AUTO_START_BITRATE_BPS
 import com.rabbitcontrol.android.session.Core
+import java.util.Locale
 import kotlin.concurrent.thread
 
 /**
@@ -69,48 +71,28 @@ class HostScreenEncoder(
             currentWidth = w
             currentHeight = h
             currentFps = targetFps
-            currentCodec = targetCodec
             currentBitrate = bitrateController.reset(targetBitrate, targetFps, nowMs)
             csdBuffer = null
 
-            val format = MediaFormat.createVideoFormat(mime, w, h).apply {
-                setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
-                setInteger(MediaFormat.KEY_BIT_RATE, targetBitrate)
-                setInteger(MediaFormat.KEY_FRAME_RATE, targetFps)
-                setInteger(MediaFormat.KEY_OPERATING_RATE, targetFps)
-                // Long GOP: keyframes are requested on demand by the native core when a client
-                // joins or loss is detected. Periodic 2s IDRs cause predictable bandwidth spikes.
-                setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 30)
-                // VBR lets static scenes collapse toward zero; configure falls back to CBR below
-                // for firmware whose surface encoder rejects VBR.
-                setInteger(MediaFormat.KEY_BITRATE_MODE, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR)
-                setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)
-                if (Build.VERSION.SDK_INT >= 30) {
-                    setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
-                }
-                if (Build.VERSION.SDK_INT >= 31) {
-                    runCatching { setInteger(MediaFormat.KEY_VIDEO_QP_I_MIN, 14) }
-                    runCatching { setInteger(MediaFormat.KEY_VIDEO_QP_P_MIN, 18) }
-                }
-                setInteger(MediaFormat.KEY_PRIORITY, 0)
-            }
-
-            val enc = MediaCodec.createEncoderByType(mime)
-            try {
-                enc.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            val (enc, resolvedCodec, chosenProfile) = try {
+                val (configured, profile) = configureWithFallback(mime, w, h, targetFps, targetBitrate)
+                Triple(configured, targetCodec, profile)
             } catch (err: Throwable) {
-                Log.w("RC_DIAG", "HostScreenEncoder low-latency configure fallback: ${err.message}")
-                val basicFmt = MediaFormat.createVideoFormat(mime, w, h).apply {
-                    setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
-                    setInteger(MediaFormat.KEY_BIT_RATE, targetBitrate)
-                    setInteger(MediaFormat.KEY_FRAME_RATE, targetFps)
-                    setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
+                if (targetCodec != "h264") {
+                    Log.w("RC_DIAG", "HostScreenEncoder $targetCodec configure failed, falling back to h264: ${err.message}")
+                    val (configured, profile) = configureWithFallback(
+                        MediaFormat.MIMETYPE_VIDEO_AVC,
+                        w,
+                        h,
+                        targetFps,
+                        targetBitrate,
+                    )
+                    Triple(configured, "h264", profile)
+                } else {
+                    throw err
                 }
-                if (Build.VERSION.SDK_INT >= 21) {
-                    runCatching { basicFmt.setInteger(MediaFormat.KEY_BITRATE_MODE, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR) }
-                }
-                enc.configure(basicFmt, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
             }
+            currentCodec = resolvedCodec
 
             val surface = enc.createInputSurface()
             enc.start()
@@ -138,8 +120,114 @@ class HostScreenEncoder(
             drainThread = thread(name = "rc-host-enc-drain") {
                 drainLoop(enc)
             }
-            Log.i("RC_DIAG", "HostScreenEncoder started ${w}x${h}@${targetFps}fps bitrate=$targetBitrate codec=$targetCodec")
+            Log.i(
+                "RC_DIAG",
+                "HostScreenEncoder started ${w}x${h}@${targetFps}fps bitrate=$targetBitrate codec=$resolvedCodec " +
+                    "tier=${chosenProfile.tierName} mode=${chosenProfile.bitrateMode} gop=${chosenProfile.iFrameIntervalSec}s " +
+                    "ll=${chosenProfile.setLowLatency} qp=${chosenProfile.setQpFloor}",
+            )
         }
+    }
+
+    private fun selectEncoderCapabilities(mime: String): HostEncoderCapabilities {
+        val infos = runCatching {
+            MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.toList()
+        }.getOrDefault(emptyList())
+
+        val selected = infos
+            .filter { !it.isAlias && it.isEncoder && mime in it.supportedTypes }
+            .sortedWith(
+                compareByDescending<MediaCodecInfo> { it.isHardwareAccelerated }
+                    .thenByDescending { info ->
+                        Build.VERSION.SDK_INT >= 30 && runCatching {
+                            info.getCapabilitiesForType(mime)
+                                .isFeatureSupported(MediaCodecInfo.CodecCapabilities.FEATURE_LowLatency)
+                        }.getOrDefault(false)
+                    },
+            )
+            .firstOrNull()
+            ?: return HostEncoderCapabilities(
+                encoderName = null,
+                isHardware = false,
+                supportsVbr = true,
+                supportsCbr = true,
+                supportsLowLatency = false,
+            )
+
+        val caps = runCatching { selected.getCapabilitiesForType(mime) }.getOrNull()
+        val encCaps = caps?.encoderCapabilities
+        val supportsVbr = encCaps?.isBitrateModeSupported(MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR) ?: false
+        val supportsCbr = encCaps?.isBitrateModeSupported(MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR) ?: true
+        val supportsLowLatency = Build.VERSION.SDK_INT >= 30 &&
+            (caps?.isFeatureSupported(MediaCodecInfo.CodecCapabilities.FEATURE_LowLatency) == true)
+
+        return HostEncoderCapabilities(
+            encoderName = selected.name,
+            isHardware = selected.isHardwareAccelerated,
+            supportsVbr = supportsVbr,
+            supportsCbr = supportsCbr,
+            supportsLowLatency = supportsLowLatency,
+        )
+    }
+
+    private fun configureWithFallback(
+        mime: String,
+        w: Int,
+        h: Int,
+        targetFps: Int,
+        targetBitrate: Int,
+    ): Pair<MediaCodec, HostEncoderProfile> {
+        val caps = selectEncoderCapabilities(mime)
+        val plan = buildHostEncoderFallbackPlan(caps, Build.VERSION.SDK_INT)
+        var lastError: Throwable? = null
+
+        for (profile in plan) {
+            val fmt = MediaFormat.createVideoFormat(mime, w, h).apply {
+                setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
+                setInteger(MediaFormat.KEY_BIT_RATE, targetBitrate)
+                setInteger(MediaFormat.KEY_FRAME_RATE, targetFps)
+                setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, profile.iFrameIntervalSec)
+                if (profile.bitrateMode != null) {
+                    setInteger(MediaFormat.KEY_BITRATE_MODE, profile.bitrateMode)
+                }
+                if (profile.setOperatingRate) {
+                    setInteger(MediaFormat.KEY_OPERATING_RATE, targetFps)
+                }
+                if (profile.setMaxBFramesZero) {
+                    setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)
+                }
+                if (profile.setLowLatency && Build.VERSION.SDK_INT >= 30) {
+                    setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
+                }
+                if (profile.setQpFloor && Build.VERSION.SDK_INT >= 31) {
+                    runCatching { setInteger(MediaFormat.KEY_VIDEO_QP_MIN, HostEncoderConfig.QP_MIN) }
+                    runCatching { setInteger(MediaFormat.KEY_VIDEO_QP_I_MIN, HostEncoderConfig.QP_I_MIN) }
+                    runCatching { setInteger(MediaFormat.KEY_VIDEO_QP_P_MIN, HostEncoderConfig.QP_P_MIN) }
+                }
+                if (profile.setPriorityRealtime) {
+                    setInteger(MediaFormat.KEY_PRIORITY, 0)
+                }
+            }
+
+            var candidate: MediaCodec? = null
+            try {
+                candidate = if (caps.encoderName != null) {
+                    MediaCodec.createByCodecName(caps.encoderName)
+                } else {
+                    MediaCodec.createEncoderByType(mime)
+                }
+                candidate.configure(fmt, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+                return candidate to profile
+            } catch (err: Throwable) {
+                lastError = err
+                Log.w(
+                    "RC_DIAG",
+                    "HostScreenEncoder tier=${profile.tierName} encoder=${caps.encoderName ?: mime} configure failed: ${err.message}",
+                )
+                runCatching { candidate?.release() }
+            }
+        }
+        throw lastError ?: IllegalStateException("No usable MediaCodec encoder for $mime")
     }
 
     fun setBitrate(bps: Int) {
@@ -231,6 +319,38 @@ class HostScreenEncoder(
 
     private fun drainLoop(enc: MediaCodec) {
         val info = MediaCodec.BufferInfo()
+        var statsStartMs = SystemClock.elapsedRealtime()
+        var statsFrames = 0
+        var statsIdrs = 0
+        var statsBytes = 0L
+
+        fun maybeLogStats(nowMs: Long) {
+            val elapsedMs = nowMs - statsStartMs
+            if (elapsedMs < STATS_LOG_INTERVAL_MS || statsFrames == 0) return
+            val fps = statsFrames * 1_000.0 / elapsedMs.toDouble()
+            val kbps = (statsBytes * 8.0) / elapsedMs.toDouble()
+            val (applied, effCeiling, codecLabel) = synchronized(lock) {
+                Triple(bitrateController.appliedBps, bitrateController.effectiveCeilingBps, currentCodec)
+            }
+            Log.i(
+                "RC_DIAG",
+                String.format(
+                    Locale.US,
+                    "HostScreenEncoder stats codec=%s fps=%.1f kbps=%.0f idrs=%d appliedBps=%d effectiveCeiling=%d",
+                    codecLabel,
+                    fps,
+                    kbps,
+                    statsIdrs,
+                    applied,
+                    effCeiling,
+                ),
+            )
+            statsStartMs = nowMs
+            statsFrames = 0
+            statsIdrs = 0
+            statsBytes = 0L
+        }
+
         while (active) {
             val idx = try {
                 enc.dequeueOutputBuffer(info, 12_000L)
@@ -245,6 +365,7 @@ class HostScreenEncoder(
                         flushDeferredIdrLocked()
                     }
                 }
+                maybeLogStats(nowMs)
                 continue
             }
 
@@ -271,6 +392,10 @@ class HostScreenEncoder(
                                     flushDeferredIdrLocked()
                                 }
                             }
+                            statsFrames += 1
+                            statsBytes += info.size.toLong()
+                            if (isKeyframe) statsIdrs += 1
+                            maybeLogStats(nowMs)
                             val payload = if (isKeyframe) prependCsdIfMissing(bytes, currentCodec == "hevc") else bytes
                             pushFrame(payload, isKeyframe, info.presentationTimeUs)
                         }
@@ -388,6 +513,7 @@ class HostScreenEncoder(
     private companion object {
         /** Frames older than this are treated as stale PTS and sent with the arrival clock. */
         const val MAX_PTS_LAG_US = 1_000_000L
-        const val IDR_MIN_INTERVAL_MS = 200L
+        const val IDR_MIN_INTERVAL_MS = 350L
+        const val STATS_LOG_INTERVAL_MS = 5_000L
     }
 }
