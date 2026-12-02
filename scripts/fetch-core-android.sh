@@ -11,7 +11,7 @@
 #
 # 环境变量:
 #   RC_CORE_REPO             目标 GitHub 仓库（默认 TokenBoom/rabbitcontrol-core）
-#   RC_CORE_TAG              Release 标签（默认 latest，自动取最新正式 Release；也可传如 v0.2.15）
+#   RC_CORE_TAG              Release 标签（默认 latest，自动取最新正式 Release；也可传如 v0.2.19）
 #   GH_TOKEN / GITHUB_TOKEN  可选令牌（公开仓库无需配置，CI 中传入可避免限流）
 #   RC_EXPECTED_ABI_VERSION  期望匹配的 CORE_ABI_VERSION（默认 2）
 #   RC_LOCAL_ANDROID_SO      本地预编译 .so 路径（设置后跳过远端下载，方便 Rust 与 Kotlin 联合调试）
