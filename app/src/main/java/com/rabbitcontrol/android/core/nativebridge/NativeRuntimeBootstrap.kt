@@ -5,6 +5,7 @@ import android.os.Build
 import android.util.Log
 import com.rabbitcontrol.android.core.data.InteractionPrefsStore
 import com.rabbitcontrol.android.core.data.ProxyConfigStore
+import com.rabbitcontrol.android.core.session.NetworkInterfaceSnapshotMonitor
 import com.rabbitcontrol.android.session.Core
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicBoolean
@@ -50,6 +51,7 @@ internal object NativeRuntimeBootstrap {
             val deviceKey = DeviceKeyProvider.resolveStableDeviceKey(appContext).orEmpty()
             val codecsJson = HardwareCodecProbe.probeCodecCandidatesJson()
             Core.initRuntime(appContext.filesDir.absolutePath, deviceName, deviceKey, codecsJson)
+            runCatching { NetworkInterfaceSnapshotMonitor.pushSnapshotNow(appContext, force = true) }
             ProxyConfigStore(appContext).applySavedOnStartup()
             val upnpEnabled = InteractionPrefsStore(appContext).state.value.upnpEnabled
             runCatching { Core.setUpnpEnabled(upnpEnabled) }

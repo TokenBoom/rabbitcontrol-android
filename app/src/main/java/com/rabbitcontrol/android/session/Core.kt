@@ -62,4 +62,6 @@ internal object Core {
     external fun pushHostEncodedFrame(data: ByteArray, isKeyframe: Boolean)
     external fun pushHostEncodedFrameWithTimestamp(data: ByteArray, isKeyframe: Boolean, timestampDeltaUs: Long)
     external fun setHostWallpaperJpeg(data: ByteArray?): Boolean
+    external fun setNetworkInterfacesJson(interfacesJson: String): Boolean
+    external fun clearNetworkInterfaces()
 }

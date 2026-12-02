@@ -10,6 +10,7 @@ import com.rabbitcontrol.android.core.data.AppLockStore
 import com.rabbitcontrol.android.core.i18n.AppLocaleManager
 import com.rabbitcontrol.android.core.nativebridge.NativeLibraryLoader
 import com.rabbitcontrol.android.core.nativebridge.NativeRuntimeBootstrap
+import com.rabbitcontrol.android.core.session.NetworkInterfaceSnapshotMonitor
 import com.rabbitcontrol.android.core.session.NetworkRouteMonitor
 import com.rabbitcontrol.android.di.dataModule
 import com.rabbitcontrol.android.di.sessionModule
@@ -36,6 +37,7 @@ class RabbitControlApp : Application() {
         }
 
         registerForegroundTracker()
+        runCatching { NetworkInterfaceSnapshotMonitor.start(this) }
         runCatching { NetworkRouteMonitor.start(this) }
     }
 
