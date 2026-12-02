@@ -34,7 +34,8 @@ class HostScreenEncoder(
     private var inputSurface: Surface? = null
     private var drainThread: Thread? = null
     private var csdBuffer: ByteArray? = null
-    private var wallpaperCaptureAttempted = false
+    @Volatile
+    private var wallpaperPreviewCaptured = false
 
     @Volatile
     private var timestampJniAvailable = true
@@ -432,22 +433,17 @@ class HostScreenEncoder(
 
     /**
      * Grabs one downscaled frame of the current screen through the shared VirtualDisplay and
-     * returns it as a JPEG preview for DisplayControlMsg::Wallpaper. Runs once per projection,
-     * before the encoder owns the display, so no extra permission and no second VirtualDisplay
-     * (Android 14+ single-use tokens) is needed. Leaves the VirtualDisplay detached (surface=null).
+     * returns it as a JPEG preview for DisplayControlMsg::Wallpaper. Runs once per projection
+     * once a valid frame is captured, before or between encode runs, so no extra permission and
+     * no second VirtualDisplay (Android 14+ single-use tokens) is needed.
      */
-    fun captureScreenPreviewJpeg(screenWidth: Int, screenHeight: Int): ByteArray? {
+    fun captureScreenPreviewJpeg(screenWidth: Int, screenHeight: Int, timeoutMs: Long = 900L): ByteArray? {
         synchronized(lock) {
-            if (wallpaperCaptureAttempted || active) return null
-            wallpaperCaptureAttempted = true
-            val sw = screenWidth.coerceAtLeast(2).toFloat()
-            val sh = screenHeight.coerceAtLeast(2).toFloat()
-            val scale = minOf(HostWallpaperCapture.MAX_WIDTH / sw, HostWallpaperCapture.MAX_HEIGHT / sh, 1f)
-            val w = ((sw * scale).toInt().coerceAtLeast(2)) and 1.inv()
-            val h = ((sh * scale).toInt().coerceAtLeast(2)) and 1.inv()
+            if (wallpaperPreviewCaptured || active) return null
+            val (w, h) = HostWallpaperCapture.computeScaledSize(screenWidth, screenHeight, evenDimensions = true)
             val reader = ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 2)
             return try {
-                HostWallpaperCapture.captureJpegBlocking(reader) {
+                val bytes = HostWallpaperCapture.captureJpegBlocking(reader, timeoutMs) {
                     val vd = virtualDisplay
                     if (vd == null) {
                         virtualDisplay = projection.createVirtualDisplay(
@@ -465,6 +461,10 @@ class HostScreenEncoder(
                         vd.surface = reader.surface
                     }
                 }
+                if (bytes != null) {
+                    wallpaperPreviewCaptured = true
+                }
+                bytes
             } catch (err: Throwable) {
                 Log.w("RC_DIAG", "HostScreenEncoder preview capture failed: ${err.message}")
                 null
@@ -474,6 +474,8 @@ class HostScreenEncoder(
             }
         }
     }
+
+    fun hasCapturedWallpaperPreview(): Boolean = wallpaperPreviewCaptured
 
     fun isEncoding(): Boolean = active
 

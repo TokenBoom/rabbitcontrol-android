@@ -70,6 +70,10 @@ class HostManager(
     private var screenEncoder: HostScreenEncoder? = null
     @Volatile
     private var pendingStartEncoderCmd: JSONObject? = null
+    @Volatile
+    private var hostWallpaperCached = false
+    @Volatile
+    private var hostWallpaperFromSystem = false
 
     private val _state = MutableStateFlow(
         HostUiState(
@@ -125,6 +129,9 @@ class HostManager(
             val (streamW, streamH) = capHostStreamResolution(screenW, screenH)
             Log.i("RC_DIAG", "HostManager screenMetrics physical=${screenW}x${screenH} stream=${streamW}x${streamH}")
             Core.setHostScreenMetrics(streamW, streamH)
+            val prewarm = HostWallpaperCapture.prewarm(context)
+            hostWallpaperCached = prewarm.cached
+            hostWallpaperFromSystem = prewarm.fromSystemWallpaper
 
             val effectiveMode = if (authMode == HostAuthMode.FixedPassword && fixedPw.isEmpty()) {
                 HostAuthMode.TempCode
@@ -192,8 +199,15 @@ class HostManager(
         scope.launch {
             // Cache a screen preview before any controller asks for it (DisplayControlMsg::Wallpaper);
             // the native core reads the cache when the hardware video session starts.
-            if (pending == null) {
-                HostWallpaperCapture.cacheJpeg(enc.captureScreenPreviewJpeg(screenW, screenH))
+            if (!hostWallpaperFromSystem && (pending == null || !hostWallpaperCached)) {
+                val preview = enc.captureScreenPreviewJpeg(
+                    screenW,
+                    screenH,
+                    timeoutMs = if (pending != null) 400L else 900L,
+                )
+                if (HostWallpaperCapture.cacheScreenPreview(context, preview)) {
+                    hostWallpaperCached = true
+                }
             }
             if (pending != null && screenEncoder === enc && !enc.isEncoding()) {
                 Log.i("RC_DIAG", "HostManager replaying early encoder start cmd")
@@ -228,6 +242,8 @@ class HostManager(
     fun stopHost() {
         accountRepo.setBackgroundKeepAlive(false)
         pendingStartEncoderCmd = null
+        hostWallpaperCached = false
+        hostWallpaperFromSystem = false
         pollJob?.cancel()
         pollJob = null
         screenEncoder?.releaseAll()
@@ -517,6 +533,15 @@ class HostManager(
             "stop" -> {
                 pendingStartEncoderCmd = null
                 enc.pauseEncoder()
+                if (!hostWallpaperFromSystem && !enc.hasCapturedWallpaperPreview()) {
+                    val (screenW, screenH, _) = queryDisplayMetrics()
+                    scope.launch {
+                        val preview = enc.captureScreenPreviewJpeg(screenW, screenH, timeoutMs = 900L)
+                        if (HostWallpaperCapture.cacheScreenPreview(context, preview)) {
+                            hostWallpaperCached = true
+                        }
+                    }
+                }
             }
             "set_bitrate" -> enc.setBitrate(cmd.optInt("bps", DEFAULT_AUTO_START_BITRATE_BPS))
             "request_idr" -> enc.requestIdr()
