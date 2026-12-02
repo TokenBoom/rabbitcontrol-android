@@ -14,6 +14,26 @@ All notable user-facing changes to **RabbitControl Android** are documented in t
 
 ---
 
+## [v0.2.8] - 2026-12-03
+
+This release upgrades the bundled core engine to `rabbitcontrol-core v0.2.35`, adds real-time Android `ConnectivityManager` network interface snapshot reporting (`#16`), stabilizes host screen encoding & input latency (`#9`), overhauls accessibility keyboard editing across Compose/WebView apps (`#10`), adds two-tier host wallpaper preview capture (`#11`), and bumps the APK version to `0.2.8`.
+
+### Changed & Added
+- **Bundled Core v0.2.35 (`ce5dc76`, `CORE_ABI_VERSION = 2`) & Network Interface Snapshots (`#15`, `#16`)**:
+  - Upgraded the prebuilt `librabbitcontrol_android-arm64-v8a.so` baseline to `v0.2.35` (including `v0.2.19` Pacer 384 KiB / `HudLossWindow`, `v0.2.33`–`v0.2.34` network interface discovery contract, and `v0.2.35` P2P aux-socket & dual-stack probe fixes).
+  - Declared `Core.setNetworkInterfacesJson` and `Core.clearNetworkInterfaces` and wired `NetworkInterfaceSnapshotMonitor` to stream active Wi-Fi, Cellular, Ethernet, and VPN interface snapshots to the Rust core in real time.
+- **Android Host Encoder & Streaming Stability (`#9`)**:
+  - Added staged VBR/GOP `MediaCodec` configuration fallback, variable-frame-rate bitrate scaling, `1920p` stream resolution cap, deferred throttled IDR recovery, `1ms`/`4ms` host event polling, and live mouse drag streaming via `continueStroke()`.
+- **Host Wallpaper Preview Capture (`#11`)**:
+  - Implemented `HostWallpaperCapture` two-tier preview capture (safe optional system wallpaper + disk cache warm-up + zero-permission `MediaProjection` first-frame fallback, `<= 640×400` adaptive `<= 96 KB` JPEG) for `DisplayControlMsg::Wallpaper`.
+- **Version Bump**: Bumped release version to `0.2.8` (`versionCode = 10`).
+
+### Fixed
+- **Remote Keyboard Editing Across Android Apps (`#10`)**:
+  - Moved `RabbitAccessibilityService` key/gesture handling onto a dedicated `HandlerThread` to prevent same-process IPC deadlocks on RabbitControl UI fields, improved Compose/WebView/multi-window focus discovery, filtered stale macOS `Cmd` modifier bits, eliminated Compose `ACTION_SET_TEXT` + `ACTION_SET_SELECTION` text-revert races, added event-driven WebView cursor restore, and replaced `DeviceCodeVisualTransformation` with `DeviceCodeInputFormatter`.
+
+---
+
 ## [v0.2.7] - 2026-11-29
 
 This release upgrades the bundled core engine to `rabbitcontrol-core v0.2.15`, aligns client auto bitrate tiers and `14 Mbps` default startup, adds closed-loop rate control to the Android Host screen encoder, and bumps the APK version to `0.2.7`.

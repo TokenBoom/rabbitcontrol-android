@@ -14,6 +14,26 @@
 
 ---
 
+## [v0.2.8] - 2026-12-03
+
+本次更新将内置预编译内核升级至 `rabbitcontrol-core v0.2.35`，接入 `ConnectivityManager` 实时网卡快照上报（`#16`），优化 Android 被控端硬件编码、高分低码率与输入延迟（`#9`），全面重构无障碍键盘编辑与光标选区恢复（`#10`），增强被控端背景预览图采集与缓存（`#11`），并将客户端版本升级为 `0.2.8`。
+
+### 改进与新增
+- **内置核心升级至 `v0.2.35`（`ce5dc76`，`CORE_ABI_VERSION = 2`）与实时网卡快照上报（`#15`、`#16`）**：
+  - 预编译 `librabbitcontrol_android-arm64-v8a.so` 同步升级至 `v0.2.35`（整合 `v0.2.19` Pacer 384 KiB 保底 / `HudLossWindow` 滑窗、`v0.2.33`–`v0.2.34` 跨平台网络接口发现与 `v0.2.35` P2P 辅口及双栈探活修复）。
+  - 在 `Core.kt` 声明 `setNetworkInterfacesJson` / `clearNetworkInterfaces`，新增 `NetworkInterfaceSnapshotMonitor` 实时监听 Wi-Fi、蜂窝、以太网与 VPN 状态并向 Rust 内核推送规范化网卡快照。
+- **被控端画面编码与操控链路稳定性（`#9`）**：
+  - 为 `HostScreenEncoder` 增加分档 VBR/GOP 编码参数降级回退、自适应帧率码率缩放与 `1920p` 流分辨率上限，新增节流延迟 IDR 恢复、`1ms`/`4ms` 宿主事件轮询及 `continueStroke()` 实时拖拽流控。
+- **被控端背景预览图采集与缓存（`#11`）**：
+  - 强化 `HostWallpaperCapture` 两级兜底机制（安全尝试读取系统壁纸 + 磁盘缓存预热 + 零额外权限 `MediaProjection` 首帧截取，`<= 640×400` 且自适应压缩至 `<= 96 KB` JPEG）以支持控制端展示 `DisplayControlMsg::Wallpaper`。
+- **版本升级**：客户端版本升级为 `0.2.8`（`versionCode = 10`）。
+
+### 修复
+- **远程控制安卓端键盘输入与退格删除体验全面修复（`#10`）**：
+  - 将 `RabbitAccessibilityService` 迁移至独立 `HandlerThread` 消除同进程主线程 IPC 死锁，完善 Jetpack Compose / WebView / 多窗口焦点查找，过滤 macOS 切换残留的 `MOD_GUI` 位，解决 Compose 异步 `ACTION_SET_TEXT` 后选区回滚竞态，新增事件驱动即时光标归位，并将首页设备码框改为 `DeviceCodeInputFormatter` 直接格式化。
+
+---
+
 ## [v0.2.7] - 2026-11-29
 
 本次更新将内置预编译内核升级至 `rabbitcontrol-core v0.2.15`，对齐自动推荐码率档位与 `14 Mbps` 默认起步值，为 Android 被控端画面编码器引入闭环码率控制，并将客户端版本升级为 `0.2.7`。
