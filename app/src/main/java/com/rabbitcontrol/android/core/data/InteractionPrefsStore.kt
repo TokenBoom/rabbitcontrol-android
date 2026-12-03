@@ -120,6 +120,8 @@ data class InteractionPrefs(
     val encryptByDefault: Boolean = true,
     val autoLockRemoteOnDisconnect: Boolean = false,
     val terminalFontSizeSp: Int = 12,
+    val terminalFontId: String = "",
+    val terminalFontName: String = "",
     val hostAuthMode: HostAuthMode = HostAuthMode.TempCode,
     val hostFixedPassword: String = "",
     val debugLogEnabled: Boolean = false,
@@ -174,6 +176,8 @@ class InteractionPrefsStore(context: Context) {
             encryptByDefault = prefs.getBoolean("encrypt_by_default", true),
             autoLockRemoteOnDisconnect = prefs.getBoolean("auto_lock_remote_on_disconnect", false),
             terminalFontSizeSp = prefs.getInt("terminal_font_size_sp", 12).coerceIn(10, 20),
+            terminalFontId = prefs.getString("terminal_font_id", "").orEmpty(),
+            terminalFontName = prefs.getString("terminal_font_name", "").orEmpty(),
             hostAuthMode = hostAuthMode,
             hostFixedPassword = decryptFixedPassword(prefs.getString("host_fixed_password_enc", null)),
             debugLogEnabled = prefs.getBoolean("debug_log_enabled", false),
@@ -206,6 +210,8 @@ class InteractionPrefsStore(context: Context) {
             .putBoolean("encrypt_by_default", next.encryptByDefault)
             .putBoolean("auto_lock_remote_on_disconnect", next.autoLockRemoteOnDisconnect)
             .putInt("terminal_font_size_sp", next.terminalFontSizeSp)
+            .putString("terminal_font_id", next.terminalFontId)
+            .putString("terminal_font_name", next.terminalFontName)
             .putString("host_auth_mode", next.hostAuthMode.wireValue)
             .putBoolean("debug_log_enabled", next.debugLogEnabled)
         if (next.hostFixedPassword != prevPw) {

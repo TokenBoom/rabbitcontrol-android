@@ -565,6 +565,18 @@
     <string name="pm_hint_remote_port">例如 80</string>
 
     <string name="term_title_active">終端機</string>
+    <string name="term_font_title">終端字型</string>
+    <string name="term_font_default">系統預設等寬字型</string>
+    <string name="term_font_size">字級 %1$d sp</string>
+    <string name="term_font_local">本機字型</string>
+    <string name="term_font_remote">遠端字型</string>
+    <string name="term_font_search">搜尋字型</string>
+    <string name="term_font_monospace">僅等寬字型</string>
+    <string name="term_font_remote_connect">連線並解鎖遠端終端後可查看其字型。</string>
+    <string name="term_font_remote_error">無法載入遠端字型，請檢查連線後再試一次。</string>
+    <string name="term_font_downloading">正在下載字型…</string>
+    <string name="term_font_loading">正在載入字型…</string>
+    <string name="term_font_empty">沒有相符的字型</string>
     <string name="term_title_idle">遠端終端機</string>
     <string name="term_new">新增</string>
     <string name="term_cd_new_tab">新增分頁</string>

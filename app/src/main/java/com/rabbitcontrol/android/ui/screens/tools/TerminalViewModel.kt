@@ -1,5 +1,7 @@
 package com.rabbitcontrol.android.ui.screens.tools
 
+import android.content.Context
+import android.graphics.Typeface
 import android.util.Base64
 import androidx.compose.ui.text.AnnotatedString
 import androidx.lifecycle.ViewModel
@@ -8,6 +10,8 @@ import com.rabbitcontrol.android.error.RcErrorCodes
 import com.rabbitcontrol.android.R
 import com.rabbitcontrol.android.core.data.InteractionPrefs
 import com.rabbitcontrol.android.core.data.InteractionPrefsStore
+import com.rabbitcontrol.android.core.data.TerminalFontChoice
+import com.rabbitcontrol.android.core.data.TerminalFontStore
 import com.rabbitcontrol.android.core.data.TerminalPasswordStore
 import com.rabbitcontrol.android.core.error.RcUiErrorCodec
 import com.rabbitcontrol.android.core.i18n.AppStrings
@@ -18,10 +22,25 @@ import com.rabbitcontrol.android.core.session.SessionManager
 import com.rabbitcontrol.android.core.session.SessionStatus
 import com.rabbitcontrol.android.core.session.TerminalToolEvent
 import com.rabbitcontrol.android.ui.components.RcErrorHub
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.filterIsInstance
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 
 data class TerminalTabState(
@@ -33,7 +52,16 @@ data class TerminalTabState(
     val renderRevision: Long = 0L,
 )
 
+data class TerminalFontSettingsState(
+    val localFonts: List<TerminalFontChoice>? = null,
+    val remoteFonts: List<TerminalFontChoice>? = null,
+    val remoteLoading: Boolean = false,
+    val fetchingFontId: String? = null,
+    val remoteError: Boolean = false,
+)
+
 class TerminalViewModel(
+    context: Context,
     private val sessionManager: SessionManager,
     private val terminalPasswordStore: TerminalPasswordStore,
     private val prefsStore: InteractionPrefsStore,
@@ -50,6 +78,13 @@ class TerminalViewModel(
     val sessionState: StateFlow<ActiveSessionState> = sessionManager.state
     private val terminalListSessionId = sessionManager.terminalListSessionFor(sessionState.value.targetId)
     val prefs: StateFlow<InteractionPrefs> = prefsStore.state
+    private val fontStore = TerminalFontStore(context.filesDir)
+    private val _fontSettings = MutableStateFlow(TerminalFontSettingsState())
+    val fontSettings = _fontSettings.asStateFlow()
+    private val _typeface = MutableStateFlow(Typeface.MONOSPACE)
+    val typeface = _typeface.asStateFlow()
+    private var localFontsJob: Job? = null
+    private var remoteFontsJob: Job? = null
     val savedDeviceIds: StateFlow<Set<String>> = terminalPasswordStore.savedDeviceIds
 
     private val _sessions = MutableStateFlow<List<TerminalSessionSummary>>(emptyList())
@@ -71,6 +106,24 @@ class TerminalViewModel(
     val error: StateFlow<String?> = _error.asStateFlow()
 
     init {
+        viewModelScope.launch {
+            prefs.map { it.terminalFontId }.distinctUntilChanged().collectLatest { id ->
+                _typeface.value = withContext(Dispatchers.IO) { fontStore.loadTypeface(id) }
+            }
+        }
+        viewModelScope.launch {
+            sessionState.map { state ->
+                state.targetId.takeIf { state.status is SessionStatus.Streaming }
+            }.distinctUntilChanged().collect { _ ->
+                remoteFontsJob?.cancel()
+                _fontSettings.value = _fontSettings.value.copy(
+                    remoteFonts = null,
+                    remoteLoading = false,
+                    fetchingFontId = null,
+                    remoteError = false,
+                )
+            }
+        }
         viewModelScope.launch {
             sessionManager.terminalEvents.collect { ev -> handleEvent(ev) }
         }
@@ -295,6 +348,76 @@ class TerminalViewModel(
         }
     }
 
+    fun loadLocalFonts() {
+        if (localFontsJob?.isActive == true || _fontSettings.value.localFonts != null) return
+        localFontsJob = viewModelScope.launch {
+            val fonts = withContext(Dispatchers.IO) { fontStore.localChoices() }
+            _fontSettings.value = _fontSettings.value.copy(localFonts = fonts)
+        }
+    }
+
+    fun selectLocalFont(font: TerminalFontChoice?) {
+        saveFontPreference(font?.id.orEmpty(), font?.family.orEmpty())
+    }
+
+    fun loadRemoteFonts() {
+        if (remoteFontsJob?.isActive == true || !canUseRemoteFonts()) return
+        _fontSettings.value = _fontSettings.value.copy(remoteLoading = true, remoteError = false)
+        remoteFontsJob = viewModelScope.launch {
+            val result = runCatching {
+                requestFontEvent(
+                    sessionManager.terminalEvents.filterIsInstance<TerminalToolEvent.FontList>(),
+                    JSONObject().put("action", "terminal_list_remote_fonts"),
+                    10_000,
+                ).fonts
+            }
+            currentCoroutineContext().ensureActive()
+            _fontSettings.value = _fontSettings.value.copy(
+                remoteFonts = result.getOrNull(),
+                remoteLoading = false,
+                remoteError = result.isFailure,
+            )
+        }
+    }
+
+    fun selectRemoteFont(font: TerminalFontChoice) {
+        if (remoteFontsJob?.isActive == true || !canUseRemoteFonts()) return
+        val originalFontId = prefs.value.terminalFontId
+        _fontSettings.value = _fontSettings.value.copy(fetchingFontId = font.id, remoteError = false)
+        remoteFontsJob = viewModelScope.launch {
+            val result = runCatching {
+                val ready = requestFontEvent(
+                    sessionManager.terminalEvents.filterIsInstance<TerminalToolEvent.FontReady>().filter { it.fontId == font.id },
+                    JSONObject().put("action", "terminal_fetch_remote_font").put("fontId", font.id),
+                    30_000,
+                )
+                check(ready.ok && ready.fontId == font.id) { "Remote font request failed" }
+                val bytes = sessionManager.readCachedTerminalFont(font.id)
+                withContext(Dispatchers.IO) { fontStore.saveRemoteFont(bytes) }
+            }
+            currentCoroutineContext().ensureActive()
+            result.getOrNull()?.let { id ->
+                if (prefs.value.terminalFontId == originalFontId) saveFontPreference(id, font.family)
+            }
+            _fontSettings.value = _fontSettings.value.copy(fetchingFontId = null, remoteError = result.isFailure)
+        }
+    }
+
+    private suspend fun <T> requestFontEvent(events: Flow<T>, command: JSONObject, timeoutMs: Long): T =
+        withTimeout(timeoutMs) {
+            val response = async(start = CoroutineStart.UNDISPATCHED) { events.first() }
+            sessionManager.callTool(command).getOrThrow()
+            response.await()
+        }
+
+    private fun canUseRemoteFonts(): Boolean = sessionState.value.let {
+        it.status is SessionStatus.Streaming && it.toolPermissions.allowTerminal &&
+            (!it.terminalLockState.required || it.terminalLockState.unlocked)
+    }
+
+    private fun saveFontPreference(id: String, name: String) =
+        prefsStore.update { it.copy(terminalFontId = id, terminalFontName = name) }
+
     fun adjustFontSize(deltaSp: Int) {
         prefsStore.update { cur ->
             cur.copy(terminalFontSizeSp = (cur.terminalFontSizeSp + deltaSp).coerceIn(10, 20))
@@ -304,6 +427,7 @@ class TerminalViewModel(
     private fun handleEvent(ev: TerminalToolEvent) {
         when (ev) {
             is TerminalToolEvent.SessionList -> _sessions.value = ev.sessions
+            is TerminalToolEvent.FontList, is TerminalToolEvent.FontReady -> Unit
             is TerminalToolEvent.Opened -> {
                 if (!ev.ok) {
                     _error.value = ev.error?.let(NativeErrorLocalizer::localize)
