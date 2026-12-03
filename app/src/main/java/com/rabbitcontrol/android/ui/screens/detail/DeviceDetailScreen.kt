@@ -148,6 +148,7 @@ fun DeviceDetailScreen(
 
     var sheetMode by remember(liveDevice.id) { mutableStateOf<DetailSheetMode?>(null) }
     var powerConfirmKind by remember(liveDevice.id) { mutableStateOf<String?>(null) }
+    var showDisconnectToolsConfirm by remember(liveDevice.id) { mutableStateOf(false) }
     var showRemoveConfirm by remember(liveDevice.id) { mutableStateOf(false) }
     var showRenameDialog by remember(liveDevice.id) { mutableStateOf(false) }
     val osLabel = remember(liveDevice.os) { formatDetailOs(liveDevice.os) }
@@ -160,7 +161,14 @@ fun DeviceDetailScreen(
                 }
             }
             DeviceToolKind.FileTransfer, DeviceToolKind.Terminal, DeviceToolKind.PortMap -> {
-                viewModel.startSessionAndNavigate(liveDevice.id, liveDevice.name, liveDevice.os, watchOnly = false, toolsOnly = true) {
+                viewModel.startSessionAndNavigate(
+                    liveDevice.id,
+                    liveDevice.name,
+                    liveDevice.os,
+                    watchOnly = false,
+                    toolsOnly = true,
+                    terminalListOnly = kind == DeviceToolKind.Terminal,
+                ) {
                     onOpenTool(kind)
                 }
             }
@@ -352,38 +360,43 @@ fun DeviceDetailScreen(
                         modifier = Modifier.fillMaxWidth(),
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Icon(Icons.Rounded.Terminal, null, tint = palette.primaryText, modifier = Modifier.size(20.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    stringResource(R.string.detail_tools_session_active),
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = palette.text,
-                                )
-                                Text(
-                                    stringResource(R.string.detail_tools_session_sub),
-                                    fontSize = 11.sp,
-                                    color = palette.muted,
-                                )
-                            }
-                            TextButton(
-                                onClick = {
-                                    viewModel.upgradeActiveSessionToDesktop {
-                                        onEnterDesktop(false)
-                                    }
-                                },
+                        Column {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
-                                Text(
-                                    stringResource(R.string.detail_enter_desktop),
-                                    color = palette.primaryText,
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize = 13.sp,
-                                )
+                                Icon(Icons.Rounded.Terminal, null, tint = palette.primaryText, modifier = Modifier.size(20.dp))
+                                Column {
+                                    Text(
+                                        stringResource(R.string.detail_tools_session_active),
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = palette.text,
+                                    )
+                                    Text(
+                                        stringResource(R.string.detail_tools_session_sub),
+                                        fontSize = 11.sp,
+                                        color = palette.muted,
+                                    )
+                                }
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End,
+                            ) {
+                                TextButton(onClick = { showDisconnectToolsConfirm = true }) {
+                                    Text(stringResource(R.string.session_disconnect_confirm), color = palette.danger)
+                                }
+                                TextButton(
+                                    onClick = { viewModel.upgradeActiveSessionToDesktop { onEnterDesktop(false) } },
+                                ) {
+                                    Text(
+                                        stringResource(R.string.detail_enter_desktop),
+                                        color = palette.primaryText,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 13.sp,
+                                    )
+                                }
                             }
                         }
                     }
@@ -822,6 +835,21 @@ fun DeviceDetailScreen(
             onConfirm = {
                 powerConfirmKind = null
                 RabbitToast.info(unsupportedMsg)
+            },
+        )
+    }
+
+    if (showDisconnectToolsConfirm && isCurrentToolsOnly) {
+        RabbitDialog(
+            title = stringResource(R.string.session_disconnect_title),
+            message = stringResource(R.string.session_disconnect_msg, liveDevice.name),
+            onDismissRequest = { showDisconnectToolsConfirm = false },
+            dismissLabel = stringResource(R.string.common_cancel),
+            confirmLabel = stringResource(R.string.session_disconnect_confirm),
+            destructive = true,
+            onConfirm = {
+                showDisconnectToolsConfirm = false
+                viewModel.disconnectToolsSession(liveDevice.id)
             },
         )
     }
