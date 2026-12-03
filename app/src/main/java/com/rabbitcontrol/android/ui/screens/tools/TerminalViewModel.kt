@@ -48,6 +48,7 @@ class TerminalViewModel(
     private var pendingRememberUsername: String? = null
 
     val sessionState: StateFlow<ActiveSessionState> = sessionManager.state
+    private val terminalListSessionId = sessionManager.terminalListSessionFor(sessionState.value.targetId)
     val prefs: StateFlow<InteractionPrefs> = prefsStore.state
     val savedDeviceIds: StateFlow<Set<String>> = terminalPasswordStore.savedDeviceIds
 
@@ -119,6 +120,13 @@ class TerminalViewModel(
         }
     }
 
+    override fun onCleared() {
+        if (_sessions.value.isEmpty()) {
+            terminalListSessionId?.let(sessionManager::releaseTerminalListSession)
+        }
+        super.onCleared()
+    }
+
     private fun handleToolFailure(err: Throwable) {
         val uiErr = RcUiErrorCodec.fromThrowable(err, fallbackCode = RcErrorCodes.TOOL_TERMINAL_FAILED)
         if (uiErr.code == RcErrorCodes.TOOL_FORBIDDEN) {
@@ -136,6 +144,7 @@ class TerminalViewModel(
     }
 
     fun createTerminal() {
+        terminalListSessionId?.let(sessionManager::retainTerminalListSession)
         viewModelScope.launch {
             sessionManager.callTool(
                 JSONObject()
@@ -148,6 +157,7 @@ class TerminalViewModel(
     }
 
     fun attachTerminal(summary: TerminalSessionSummary) {
+        terminalListSessionId?.let(sessionManager::retainTerminalListSession)
         _activeTermId.value = summary.termId
         if (_openTabs.value.none { it.termId == summary.termId }) {
             _openTabs.value = _openTabs.value + TerminalTabState(summary.termId, summary.name, summary.title, summary.cwd)

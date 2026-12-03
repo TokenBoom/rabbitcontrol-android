@@ -69,9 +69,13 @@ class DeviceDetailViewModel(
         watchOnly: Boolean,
         password: String? = null,
         toolsOnly: Boolean = false,
+        terminalListOnly: Boolean = false,
         onReady: () -> Unit,
     ) {
         if (sessionManager.isConnectedTo(deviceId)) {
+            if (!terminalListOnly) {
+                sessionManager.terminalListSessionFor(deviceId)?.let(sessionManager::retainTerminalListSession)
+            }
             val active = sessionManager.state.value
             if (!toolsOnly && (active.toolsOnly || active.mediaPaused)) {
                 sessionManager.upgradeToDesktop()
@@ -92,6 +96,7 @@ class DeviceDetailViewModel(
                 watchOnly = watchOnly,
                 password = password,
                 toolsOnly = toolsOnly,
+                terminalListOnly = terminalListOnly,
             )
             _connecting.value = false
             res.onSuccess { onReady() }
@@ -104,6 +109,8 @@ class DeviceDetailViewModel(
                 }
         }
     }
+
+    fun disconnectToolsSession(deviceId: String) = sessionManager.disconnectToolsSession(deviceId)
 
     fun upgradeActiveSessionToDesktop(onReady: () -> Unit) {
         sessionManager.upgradeToDesktop()

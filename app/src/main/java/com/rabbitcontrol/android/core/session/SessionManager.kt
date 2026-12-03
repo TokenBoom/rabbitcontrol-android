@@ -233,6 +233,7 @@ class SessionManager(
     // A native close must finish before a later open can install its handle.
     private val nativeSessionMutex = Mutex()
     private var lifecycleId = 0L
+    private var terminalListSessionId: Long? = null
     private var closingSession: Job? = null
     private var pollJob: Job? = null
     private var backgroundLockJob: Job? = null
@@ -292,6 +293,7 @@ class SessionManager(
         forceRelay: Boolean = false,
         toolsOnly: Boolean = false,
         encryptConnection: Boolean? = null,
+        terminalListOnly: Boolean = false,
     ): Result<Unit> {
         if (appLockStore.state.value.locked) {
             return Result.failure(
@@ -301,7 +303,9 @@ class SessionManager(
             )
         }
         val (requestId, previousClose) = synchronized(lifecycleLock) {
-            ++lifecycleId to closingSession
+            val requestId = ++lifecycleId
+            terminalListSessionId = requestId.takeIf { toolsOnly && terminalListOnly }
+            requestId to closingSession
         }
         return withContext(Dispatchers.IO) {
             previousClose?.join()
@@ -948,9 +952,45 @@ class SessionManager(
         )
     }
 
+    internal fun terminalListSessionFor(targetId: String): Long? = synchronized(lifecycleLock) {
+        terminalListSessionId?.takeIf { it == lifecycleId && _state.value.targetId == targetId }
+    }
+
+    internal fun retainTerminalListSession(sessionId: Long) {
+        synchronized(lifecycleLock) {
+            if (terminalListSessionId == sessionId) terminalListSessionId = null
+        }
+    }
+
+    internal fun releaseTerminalListSession(sessionId: Long) {
+        synchronized(lifecycleLock) {
+            if (terminalListSessionId != sessionId || lifecycleId != sessionId) return
+            val active = _state.value
+            if (!active.toolsOnly ||
+                (active.status !is SessionStatus.Connecting && !active.status.holdsRemoteSession())
+            ) return
+            if (_portMapRules.value.any { it.enabled } ||
+                portMapRuleStore.loadRules(active.targetId).any { it.enabled }
+            ) return
+            disconnect()
+        }
+    }
+
+    internal fun disconnectToolsSession(targetId: String) {
+        synchronized(lifecycleLock) {
+            val active = _state.value
+            if (active.targetId == targetId && active.status is SessionStatus.Streaming &&
+                (active.toolsOnly || active.mediaPaused)
+            ) {
+                disconnect()
+            }
+        }
+    }
+
     fun disconnect(lockRemote: Boolean = false) {
         synchronized(lifecycleLock) {
             lifecycleId++
+            terminalListSessionId = null
             cancelSessionJobs()
             clearSessionState()
             scheduleNativeDisconnect(lockRemote)
