@@ -705,6 +705,13 @@
     <string name="cp_request_now">立即请求</string>
     <string name="cp_resolution">分辨率</string>
     <string name="cp_more_res">更多 (%1$d)</string>
+    <string name="session_connection_details">网络与媒体详情</string>
+    <string name="session_local_ip">本机 IP %1$s</string>
+    <string name="session_peer_ip">对端 IP %1$s</string>
+    <string name="session_capture_backend">采集后端 %1$s</string>
+    <string name="session_hw_encode">硬件编码</string>
+    <string name="session_sw_encode">软件编码</string>
+    <string name="cp_fps_native">%1$d fps · 屏幕原生</string>
     <string name="cp_fps_limit">帧率上限</string>
     <string name="cp_bitrate">目标带宽</string>
     <string name="cp_right_slots">右侧 3 个自定义按钮（点击更换）</string>
@@ -888,7 +895,6 @@
     <string name="cp_adaptive_overload_res_from_to">被控端编码算力吃紧，流分辨率已自适应调整：%1$d×%2$d → %3$d×%4$d</string>
     <string name="cp_adaptive_overload_res_to">被控端编码算力吃紧，流分辨率已自适应调整至 %1$d×%2$d</string>
     <string name="cp_adaptive_stream_badge">流 %1$d×%2$d</string>
-    <string name="cp_fps_max_cap_badge">上限 %1$dHz</string>
     <string name="cp_fps_max_cap_hint">受被控端显示器上限 %1$dHz 限制，更高帧率已禁用</string>
 
     <string name="cp_displays">显示器</string>

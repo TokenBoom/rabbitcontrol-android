@@ -705,6 +705,13 @@
     <string name="cp_request_now">Request Now</string>
     <string name="cp_resolution">Resolution</string>
     <string name="cp_more_res">More (%1$d)</string>
+    <string name="session_connection_details">Connection details</string>
+    <string name="session_local_ip">Local IP %1$s</string>
+    <string name="session_peer_ip">Peer IP %1$s</string>
+    <string name="session_capture_backend">Capture backend %1$s</string>
+    <string name="session_hw_encode">Hardware encoding</string>
+    <string name="session_sw_encode">Software encoding</string>
+    <string name="cp_fps_native">%1$d fps · Display native</string>
     <string name="cp_fps_limit">Frame Rate Cap</string>
     <string name="cp_bitrate">Target Bitrate</string>
     <string name="cp_right_slots">Right 3 Quick Buttons (Tap to Change)</string>
@@ -888,7 +895,6 @@
     <string name="cp_adaptive_overload_res_from_to">Host encoder overloaded; stream resolution adapted: %1$d×%2$d → %3$d×%4$d</string>
     <string name="cp_adaptive_overload_res_to">Host encoder overloaded; stream resolution adapted to %1$d×%2$d</string>
     <string name="cp_adaptive_stream_badge">Stream %1$d×%2$d</string>
-    <string name="cp_fps_max_cap_badge">Max %1$dHz</string>
     <string name="cp_fps_max_cap_hint">Capped by host display refresh rate (%1$dHz); higher options are disabled</string>
 
     <string name="cp_displays">Displays</string>

@@ -155,6 +155,25 @@ data class NegotiatedStreamInfo(
     val transport: String,
     val mtlsActive: Boolean,
     val peerCertFingerprint: String? = null,
+    val localIp: String? = null,
+    val remoteIp: String? = null,
+)
+
+private fun JSONObject.optionalText(key: String): String? =
+    (opt(key) as? String)?.trim()?.takeIf { it.isNotEmpty() && it != "null" }
+
+fun parseNegotiatedStreamInfo(data: JSONObject): NegotiatedStreamInfo = NegotiatedStreamInfo(
+    width = data.optInt("width"),
+    height = data.optInt("height"),
+    fps = data.optInt("fps"),
+    bitrateBps = data.optInt("bitrate_bps"),
+    backend = data.optString("backend"),
+    watchOnly = data.optBoolean("watch_only"),
+    transport = data.optString("transport"),
+    mtlsActive = data.optBoolean("mtls_active"),
+    peerCertFingerprint = data.optionalText("peer_cert_fingerprint"),
+    localIp = data.optionalText("local_ip"),
+    remoteIp = data.optionalText("remote_ip"),
 )
 
 @Immutable
@@ -364,6 +383,8 @@ data class DisplayConfigModel(
     val requestedWidth: Int = 0,
     val requestedHeight: Int = 0,
     val requestedFps: Int = 0,
+    val captureBackend: String? = null,
+    val encoderHardware: Boolean? = null,
 ) {
     fun hasAdaptiveDownscaledStream(): Boolean =
         adaptiveReason == "encode_overload_res" && width > 0 && height > 0
@@ -450,7 +471,7 @@ data class FpsMenuOption(
     val selected: Boolean,
 )
 
-val STANDARD_FPS_TIERS: List<Int> = listOf(30, 60, 90, 120, 144, 240)
+val STANDARD_FPS_TIERS: List<Int> = listOf(30, 60, 90, 120, 144)
 
 fun buildFpsMenuOptions(
     currentFps: Int,
@@ -548,6 +569,8 @@ fun parseDisplayConfig(data: JSONObject): DisplayConfigModel {
         requestedWidth = optPositiveInt("requested_width", "requestedWidth"),
         requestedHeight = optPositiveInt("requested_height", "requestedHeight"),
         requestedFps = optPositiveInt("requested_fps", "requestedFps"),
+        captureBackend = data.optionalText("capture_backend"),
+        encoderHardware = data.opt("encoder_hardware") as? Boolean,
     )
 }
 

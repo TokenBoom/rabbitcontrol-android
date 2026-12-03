@@ -200,15 +200,37 @@ class AlignedModelsParsingTest {
     }
 
     @Test
+    fun diagnosticsFieldsAreOptionalAndPreserveSoftwareEncoding() {
+        val stream = parseNegotiatedStreamInfo(
+            JSONObject().put("local_ip", "192.0.2.10").put("remote_ip", "2001:db8::1"),
+        )
+        assertEquals("192.0.2.10", stream.localIp)
+        assertEquals("2001:db8::1", stream.remoteIp)
+        val legacyStream = parseNegotiatedStreamInfo(JSONObject().put("local_ip", JSONObject.NULL))
+        assertNull(legacyStream.localIp)
+        assertNull(legacyStream.remoteIp)
+
+        val display = parseDisplayConfig(
+            JSONObject().put("capture_backend", "SCK").put("encoder_hardware", false),
+        )
+        assertEquals("SCK", display.captureBackend)
+        assertEquals(false, display.encoderHardware)
+        assertEquals(true, parseDisplayConfig(JSONObject().put("encoder_hardware", true)).encoderHardware)
+        val legacyDisplay = parseDisplayConfig(JSONObject())
+        assertNull(legacyDisplay.captureBackend)
+        assertNull(legacyDisplay.encoderHardware)
+    }
+
+    @Test
     fun buildFpsMenuOptionsRespectsDisplayCapAndNonStandardRefreshRates() {
         val uncapped = buildFpsMenuOptions(currentFps = 60, maxFps = 0)
-        assertEquals(listOf(30, 60, 90, 120, 144, 240), uncapped.map { it.fps })
+        assertEquals(listOf(30, 60, 90, 120, 144), uncapped.map { it.fps })
         assertTrue(uncapped.all { it.enabled })
         assertEquals(60, uncapped.first { it.selected }.fps)
 
         val capped60 = buildFpsMenuOptions(currentFps = 60, maxFps = 60)
         assertEquals(listOf(30, 60), capped60.filter { it.enabled }.map { it.fps })
-        assertEquals(listOf(90, 120, 144, 240), capped60.filterNot { it.enabled }.map { it.fps })
+        assertEquals(listOf(90, 120, 144), capped60.filterNot { it.enabled }.map { it.fps })
         assertEquals(60, capped60.first { it.selected }.fps)
 
         for (nonStandardCap in listOf(75, 110, 200)) {

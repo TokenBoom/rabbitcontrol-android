@@ -38,6 +38,7 @@ import com.rabbitcontrol.android.core.nativebridge.TerminalSessionSummary
 import com.rabbitcontrol.android.core.nativebridge.TerminalUnlockResultModel
 import com.rabbitcontrol.android.core.nativebridge.ToolPermissionsModel
 import com.rabbitcontrol.android.core.nativebridge.parseDisplayConfig
+import com.rabbitcontrol.android.core.nativebridge.parseNegotiatedStreamInfo
 import com.rabbitcontrol.android.core.nativebridge.parseRemoteHostVersion
 import com.rabbitcontrol.android.core.nativebridge.parseRemoteUpdateProgress
 import com.rabbitcontrol.android.core.nativebridge.parseTerminalLockState
@@ -54,7 +55,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -63,6 +66,8 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
@@ -155,6 +160,11 @@ class SessionManager(
     private val portMapRuleStore: PortMapRuleStore,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val lifecycleLock = Any()
+    // A native close must finish before a later open can install its handle.
+    private val nativeSessionMutex = Mutex()
+    private var lifecycleId = 0L
+    private var closingSession: Job? = null
     private var pollJob: Job? = null
     private var backgroundLockJob: Job? = null
     private var multicastLock: WifiManager.MulticastLock? = null
@@ -213,53 +223,88 @@ class SessionManager(
         forceRelay: Boolean = false,
         toolsOnly: Boolean = false,
         encryptConnection: Boolean? = null,
-    ): Result<Unit> = withContext(Dispatchers.IO) {
+    ): Result<Unit> {
         if (appLockStore.state.value.locked) {
-            return@withContext Result.failure(
+            return Result.failure(
                 IllegalStateException(
                     AppStrings.get(R.string.app_lock_blocked_connect, "应用已锁定，请先解锁后再发起连接"),
                 ),
             )
         }
+        val (requestId, previousClose) = synchronized(lifecycleLock) {
+            ++lifecycleId to closingSession
+        }
+        return withContext(Dispatchers.IO) {
+            previousClose?.join()
+            nativeSessionMutex.withLock {
+                openSession(
+                    requestId, targetId, deviceName, deviceOs, watchOnly,
+                    password, forceRelay, toolsOnly, encryptConnection,
+                )
+            }
+        }
+    }
+
+    private fun cancelledSession(): Result<Unit> = Result.failure(
+        IllegalStateException(AppStrings.get(R.string.session_err_cancelled, "连接已取消")),
+    )
+
+    private suspend fun openSession(
+        requestId: Long,
+        targetId: String,
+        deviceName: String,
+        deviceOs: String,
+        watchOnly: Boolean,
+        password: String?,
+        forceRelay: Boolean,
+        toolsOnly: Boolean,
+        encryptConnection: Boolean?,
+    ): Result<Unit> {
         val prefs = prefsStore.state.value
         val effectiveMode = if (forceRelay) ConnectionModePref.TcpRelay else prefs.connectionMode
         val effectiveForceRelay = forceRelay || effectiveMode == ConnectionModePref.TcpRelay
         val effEncrypt = encryptConnection ?: prefs.encryptByDefault
-        lastRequestTarget = targetId
-        lastRequestName = deviceName
-        lastRequestOs = deviceOs
-        lastPassword = password
-        lastForceRelay = effectiveForceRelay
-        lastToolsOnly = toolsOnly
-        portMapRestoredForSession = false
-        autoBitrateEnabled = true
-        lastAutoBitrateSentBps = 0
-        lastAdaptiveNoticeKey = null
-
         NativeRuntimeBootstrap.ensureReady(context)
-        Core.setPreferHardwareDecode(prefs.preferHardwareDecode)
-        acquireMulticastLock()
-        _hud.value = HudSnapshotModel()
-        _media.value = MediaDiagnosticsModel()
-        val isDesktopHost = !deviceOs.equals("android", ignoreCase = true)
-        _state.value = ActiveSessionState(
-            targetId = targetId,
-            deviceName = deviceName,
-            deviceOs = deviceOs,
-            status = SessionStatus.Connecting(
-                "endpoint",
-                AppStrings.get(R.string.session_stage_init, "正在建立加密通道…"),
-            ),
-            watchOnly = watchOnly,
-            audioMuted = !prefs.audioEnabledDefault,
-            clipboardEnabled = prefs.clipboardEnabledDefault,
-            mediaPaused = toolsOnly,
-            toolsOnly = toolsOnly,
-            privacy = PrivacyStateModel(supported = isDesktopHost),
-            hostMute = HostMuteStateModel(supported = isDesktopHost),
-            mouseMode = "smart",
-            terminalLockState = TerminalLockStateModel(),
-        )
+        val previousPoll = synchronized(lifecycleLock) {
+            if (requestId != lifecycleId) return cancelledSession()
+            val previous = pollJob
+            cancelSessionJobs()
+            lastRequestTarget = targetId
+            lastRequestName = deviceName
+            lastRequestOs = deviceOs
+            lastPassword = password
+            lastForceRelay = effectiveForceRelay
+            lastToolsOnly = toolsOnly
+            portMapRestoredForSession = false
+            autoBitrateEnabled = true
+            lastAutoBitrateSentBps = 0
+            lastAdaptiveNoticeKey = null
+
+            Core.setPreferHardwareDecode(prefs.preferHardwareDecode)
+            acquireMulticastLock()
+            _hud.value = HudSnapshotModel()
+            _media.value = MediaDiagnosticsModel()
+            val isDesktopHost = !deviceOs.equals("android", ignoreCase = true)
+            _state.value = ActiveSessionState(
+                targetId = targetId,
+                deviceName = deviceName,
+                deviceOs = deviceOs,
+                status = SessionStatus.Connecting(
+                    "endpoint",
+                    AppStrings.get(R.string.session_stage_init, "正在建立加密通道…"),
+                ),
+                watchOnly = watchOnly,
+                audioMuted = !prefs.audioEnabledDefault,
+                clipboardEnabled = prefs.clipboardEnabledDefault,
+                mediaPaused = toolsOnly,
+                toolsOnly = toolsOnly,
+                privacy = PrivacyStateModel(supported = isDesktopHost),
+                hostMute = HostMuteStateModel(supported = isDesktopHost),
+                mouseMode = "smart",
+                terminalLockState = TerminalLockStateModel(),
+            )
+            previous
+        }
 
         val req = JSONObject()
             .put("target", targetId)
@@ -273,20 +318,45 @@ class SessionManager(
             .put("stillRefinementEnabled", prefs.stillRefinementEnabled)
         if (!password.isNullOrEmpty()) req.put("password", password)
 
-        val result = runCatching {
-            val resp = JSONObject(Core.openSession(req.toString()))
-            Log.i("RC_DIAG", "openSession resp=$resp")
-            if (resp.optBoolean("cancelled", false)) {
-                throw IllegalStateException(
-                    AppStrings.get(R.string.session_err_cancelled, "连接已取消"),
-                )
+        val caller = currentCoroutineContext()
+        val result = try {
+            previousPoll?.join()
+            synchronized(lifecycleLock) {
+                if (requestId != lifecycleId) return cancelledSession()
             }
-            resp
+            runCatching {
+                val resp = JSONObject(Core.openSession(req.toString()))
+                Log.i("RC_DIAG", "openSession resp=$resp")
+                if (resp.optBoolean("cancelled", false)) {
+                    throw IllegalStateException(AppStrings.get(R.string.session_err_cancelled, "连接已取消"))
+                }
+            }
+        } finally {
+            if (!caller.isActive) {
+                synchronized(lifecycleLock) {
+                    if (requestId == lifecycleId) disconnect()
+                }
+            }
         }
+        caller.ensureActive()
+        synchronized(lifecycleLock) {
+            if (requestId != lifecycleId) return cancelledSession()
+            finishOpeningSession(result, requestId, deviceName, watchOnly, prefs.clipboardEnabledDefault)
+        }
+        return result
+    }
+
+    private fun finishOpeningSession(
+        result: Result<Unit>,
+        requestId: Long,
+        deviceName: String,
+        watchOnly: Boolean,
+        clipboardEnabled: Boolean,
+    ) {
         result.onSuccess {
-            historyStore.recordRecent(targetId)
-            historyStore.markConnectedNow(targetId)
-            if (prefs.clipboardEnabledDefault) clipboardBridge.start()
+            historyStore.recordRecent(lastRequestTarget)
+            historyStore.markConnectedNow(lastRequestTarget)
+            if (clipboardEnabled) clipboardBridge.start()
             SessionForegroundService.startOrUpdate(
                 context,
                 title = AppStrings.get(
@@ -300,9 +370,10 @@ class SessionManager(
                     AppStrings.get(R.string.session_mode_control, "远程桌面控制")
                 },
             )
-            startPolling()
+            startPolling(requestId)
         }.onFailure { err ->
             Log.w("RC_DIAG", "openSession failed: ${err.message}", err)
+            scheduleNativeDisconnect(lockRemote = false)
             releaseMulticastLock()
             val uiErr = RcUiErrorCodec.fromThrowable(
                 err,
@@ -314,7 +385,6 @@ class SessionManager(
             )
             SessionForegroundService.stop(context)
         }
-        result.map { }
     }
 
     fun attachSurface(surface: Surface) {
@@ -806,25 +876,46 @@ class SessionManager(
     }
 
     fun disconnect(lockRemote: Boolean = false) {
+        synchronized(lifecycleLock) {
+            lifecycleId++
+            cancelSessionJobs()
+            clearSessionState()
+            scheduleNativeDisconnect(lockRemote)
+        }
+    }
+
+    private fun scheduleNativeDisconnect(lockRemote: Boolean) {
+        val previousClose = closingSession
+        closingSession = scope.launch {
+            previousClose?.join()
+            nativeSessionMutex.withLock {
+                runCatching { Core.disconnectSession(lockRemote) }
+                    .onFailure { err -> Log.w("RC_DIAG", "disconnectSession failed", err) }
+            }
+        }
+    }
+
+    private fun cancelSessionJobs() {
         pollJob?.cancel()
         pollJob = null
         backgroundLockJob?.cancel()
         backgroundLockJob = null
+    }
+
+    private fun clearSessionState(status: SessionStatus = SessionStatus.Idle) {
         clipboardBridge.stop()
         lastAutoBitrateSentBps = 0
         lastAdaptiveNoticeKey = null
-        scope.launch {
-            Core.disconnectSession(lockRemote)
-        }
         releaseMulticastLock()
         SessionForegroundService.stop(context)
         _portMapRules.value = emptyList()
         _hud.value = HudSnapshotModel()
         _media.value = MediaDiagnosticsModel()
         _state.value = _state.value.copy(
-            status = SessionStatus.Idle,
+            status = status,
             negotiated = null,
             targetBitrateBps = null,
+            appliedAutoBitrateBps = null,
             displayConfig = null,
             firstFrameSeen = false,
             toolPermissions = ToolPermissionsModel(),
@@ -843,20 +934,25 @@ class SessionManager(
         )
     }
 
-    private fun startPolling() {
+    private fun startPolling(requestId: Long) {
         pollJob?.cancel()
         pollJob = scope.launch {
             while (isActive) {
                 runCatching {
                     val includeMedia = mediaDiagnosticsVisible || prefsStore.state.value.showHud
                     val raw = Core.pollSessionUpdates(includeMedia)
+                    ensureActive()
                     if (raw != null) {
                         val payload = JSONObject(raw)
                         payload.optJSONArray("updates")?.let { updates ->
                             for (i in 0 until updates.length()) {
-                                handleSessionUpdate(updates.getJSONObject(i))
+                                ensureActive()
+                                synchronized(lifecycleLock) {
+                                    if (requestId == lifecycleId) handleSessionUpdate(updates.getJSONObject(i))
+                                }
                             }
                         }
+                        ensureActive()
                         payload.optJSONArray("clipboardTexts")?.let { clips ->
                             for (i in 0 until clips.length()) {
                                 val txt = clips.optString(i)
@@ -866,26 +962,29 @@ class SessionManager(
                             }
                         }
                         payload.optJSONObject("media")?.let { m ->
-                            val rendered = m.optLong("renderedFrames", 0L)
-                            val cur = _state.value
-                            val firstFrame = cur.firstFrameSeen || rendered > 0L
-                            val streamCodec = m.optString("streamCodec")
-                            val codecName = m.optString("codecName")
-                            val hardware = m.optBoolean("hardware")
-                            val lowLatency = m.optBoolean("lowLatency")
-                            if (!cur.firstFrameSeen && firstFrame) {
-                                _state.value = cur.copy(firstFrameSeen = true)
+                            synchronized(lifecycleLock) {
+                                if (requestId != lifecycleId) return@let
+                                val rendered = m.optLong("renderedFrames", 0L)
+                                val cur = _state.value
+                                val firstFrame = cur.firstFrameSeen || rendered > 0L
+                                val streamCodec = m.optString("streamCodec")
+                                val codecName = m.optString("codecName")
+                                val hardware = m.optBoolean("hardware")
+                                val lowLatency = m.optBoolean("lowLatency")
+                                if (!cur.firstFrameSeen && firstFrame) {
+                                    _state.value = cur.copy(firstFrameSeen = true)
+                                }
+                                _media.value = MediaDiagnosticsModel(
+                                    streamCodec = streamCodec,
+                                    codecName = codecName,
+                                    hardware = hardware,
+                                    lowLatency = lowLatency,
+                                    decodedFrames = m.optLong("decodedFrames"),
+                                    renderedFrames = rendered,
+                                    droppedFrames = m.optLong("droppedFrames"),
+                                    surfaceAttached = m.optBoolean("surfaceAttached"),
+                                )
                             }
-                            _media.value = MediaDiagnosticsModel(
-                                streamCodec = streamCodec,
-                                codecName = codecName,
-                                hardware = hardware,
-                                lowLatency = lowLatency,
-                                decodedFrames = m.optLong("decodedFrames"),
-                                renderedFrames = rendered,
-                                droppedFrames = m.optLong("droppedFrames"),
-                                surfaceAttached = m.optBoolean("surfaceAttached"),
-                            )
                         }
                         payload.optJSONArray("fileEvents")?.let { arr ->
                             for (i in 0 until arr.length()) {
@@ -898,10 +997,14 @@ class SessionManager(
                             }
                         }
                         payload.optJSONArray("portmapRules")?.let { arr ->
-                            _portMapRules.value = List(arr.length()) { idx -> arr.getJSONObject(idx).toPortMapRule() }
+                            synchronized(lifecycleLock) {
+                                if (requestId != lifecycleId) return@let
+                                _portMapRules.value = List(arr.length()) { idx -> arr.getJSONObject(idx).toPortMapRule() }
+                            }
                         }
                     }
                 }.onFailure { err ->
+                    ensureActive()
                     Log.w("RC_DIAG", "pollSessionUpdates error: ${err.message}", err)
                 }
                 delay(20L)
@@ -929,17 +1032,7 @@ class SessionManager(
                 )
             }
             "negotiated" -> if (data != null) {
-                val neg = NegotiatedStreamInfo(
-                    width = data.optInt("width"),
-                    height = data.optInt("height"),
-                    fps = data.optInt("fps"),
-                    bitrateBps = data.optInt("bitrate_bps"),
-                    backend = data.optString("backend"),
-                    watchOnly = data.optBoolean("watch_only"),
-                    transport = data.optString("transport"),
-                    mtlsActive = data.optBoolean("mtls_active"),
-                    peerCertFingerprint = data.optString("peer_cert_fingerprint").takeIf { it.isNotBlank() && it != "null" },
-                )
+                val neg = parseNegotiatedStreamInfo(data)
                 Log.i(
                     "RC_DIAG",
                     "sessionUpdate negotiated ${neg.width}x${neg.height}@${neg.fps} transport=${neg.transport} mtls=${neg.mtlsActive} watchOnly=${neg.watchOnly}",
@@ -1178,21 +1271,9 @@ class SessionManager(
                         NativeErrorLocalizer.localize(rawReason)
                     }
                 Log.i("RC_DIAG", "sessionUpdate ended reason=$reason recoverable=$recoverable code=${uiErr?.code}")
-                clipboardBridge.stop()
-                releaseMulticastLock()
-                SessionForegroundService.stop(context)
-                lastAdaptiveNoticeKey = null
-                _state.value = _state.value.copy(
-                    status = SessionStatus.Ended(reason, recoverable, uiErr),
-                    displayConfig = _state.value.displayConfig?.copy(
-                        maxFps = 0,
-                        adaptiveReason = null,
-                        requestedWidth = 0,
-                        requestedHeight = 0,
-                        requestedFps = 0,
-                    ),
-                )
-                pollJob?.cancel()
+                cancelSessionJobs()
+                clearSessionState(SessionStatus.Ended(reason, recoverable, uiErr))
+                scheduleNativeDisconnect(lockRemote = false)
             }
         }
     }
