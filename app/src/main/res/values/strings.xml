@@ -565,6 +565,18 @@
     <string name="pm_hint_remote_port">e.g. 80</string>
 
     <string name="term_title_active">Terminal</string>
+    <string name="term_font_title">Terminal font</string>
+    <string name="term_font_default">System monospace</string>
+    <string name="term_font_size">Size %1$d sp</string>
+    <string name="term_font_local">Local</string>
+    <string name="term_font_remote">Remote</string>
+    <string name="term_font_search">Search fonts</string>
+    <string name="term_font_monospace">Monospace only</string>
+    <string name="term_font_remote_connect">Connect and unlock the remote terminal to browse its fonts.</string>
+    <string name="term_font_remote_error">Could not load the remote font. Check the connection and try again.</string>
+    <string name="term_font_downloading">Downloading font…</string>
+    <string name="term_font_loading">Loading fonts…</string>
+    <string name="term_font_empty">No matching fonts</string>
     <string name="term_title_idle">Remote Terminal</string>
     <string name="term_new">New</string>
     <string name="term_cd_new_tab">New Tab</string>

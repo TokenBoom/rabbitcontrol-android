@@ -14,6 +14,7 @@ import com.rabbitcontrol.android.core.data.InteractionPrefsStore
 import com.rabbitcontrol.android.core.data.PortMapRuleStore
 import com.rabbitcontrol.android.core.data.SavedPortMapRule
 import com.rabbitcontrol.android.core.data.TargetHistoryStore
+import com.rabbitcontrol.android.core.data.TerminalFontChoice
 import com.rabbitcontrol.android.core.data.WallpaperCache
 import com.rabbitcontrol.android.core.error.RcUiErrorCodec
 import com.rabbitcontrol.android.core.error.RcUiErrorException
@@ -193,6 +194,8 @@ sealed interface FileToolEvent {
 
 sealed interface TerminalToolEvent {
     data class SessionList(val sessions: List<TerminalSessionSummary>) : TerminalToolEvent
+    data class FontList(val fonts: List<TerminalFontChoice>) : TerminalToolEvent
+    data class FontReady(val fontId: String, val ok: Boolean) : TerminalToolEvent
     data class Opened(
         val termId: Int,
         val name: String,
@@ -1381,6 +1384,10 @@ class SessionManager(
             }
     }
 
+    internal suspend fun readCachedTerminalFont(fontId: String): ByteArray = withContext(Dispatchers.IO) {
+        Core.terminalGetCachedFont(fontId)
+    }
+
     fun updatePortMapRules(rules: List<PortMapRule>) {
         _portMapRules.value = rules
     }
@@ -1520,9 +1527,27 @@ internal fun parseFileToolEvent(ev: JSONObject): FileToolEvent? {
     }
 }
 
+private fun JSONObject.fontText(key: String): String? =
+    (opt(key) as? String)?.takeIf { it.isNotBlank() }
+
 internal fun parseTerminalToolEvent(ev: JSONObject): TerminalToolEvent? {
     val type = ev.optString("type")
     return when {
+        type == "fontList" -> {
+            val fonts = ev.optJSONArray("fonts")
+            val choices = buildList {
+                for (index in 0 until (fonts?.length() ?: 0)) {
+                    val font = fonts?.optJSONObject(index) ?: continue
+                    val id = font.fontText("id") ?: continue
+                    val name = font.fontText("family") ?: continue
+                    add(TerminalFontChoice(id, name, font.optBoolean("monospace")))
+                }
+            }
+            TerminalToolEvent.FontList(choices)
+        }
+        type == "fontReady" -> ev.fontText("fontId")?.let {
+            TerminalToolEvent.FontReady(it, ev.optBoolean("ok"))
+        }
         type == "sessionList" -> {
             val arr = ev.optJSONArray("sessions")
             val list = if (arr != null) {

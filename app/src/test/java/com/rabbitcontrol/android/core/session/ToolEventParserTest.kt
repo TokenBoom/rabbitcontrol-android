@@ -110,6 +110,22 @@ class ToolEventParserTest {
     }
 
     @Test
+    fun parsesRemoteTerminalFontEvents() {
+        val list = parseTerminalToolEvent(JSONObject(
+            """{"type":"fontList","fonts":[{"id":"abcd","family":"Menlo","monospace":true},{"id":null,"family":""}]}""",
+        )) as TerminalToolEvent.FontList
+        assertEquals(1, list.fonts.size)
+        assertEquals("abcd", list.fonts.single().id)
+        assertEquals("Menlo", list.fonts.single().family)
+        assertTrue(list.fonts.single().monospace)
+        assertEquals(
+            TerminalToolEvent.FontReady("abcd", true),
+            parseTerminalToolEvent(JSONObject("""{"type":"fontReady","fontId":"abcd","reqId":7,"ok":true}""")),
+        )
+        assertNull(parseTerminalToolEvent(JSONObject("""{"type":"fontReady","fontId":null}""")))
+    }
+
+    @Test
     fun parsesRcToolsTerminalEvents() {
         val listJson = JSONObject(
             """

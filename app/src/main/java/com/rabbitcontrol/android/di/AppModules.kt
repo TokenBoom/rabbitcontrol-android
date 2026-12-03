@@ -53,6 +53,6 @@ val viewModelModule = module {
     viewModel { DeviceDetailViewModel(get(), get(), get(), get(), get(), get()) }
     viewModel { SessionViewModel(get(), get(), get(), get()) }
     viewModel { FileTransferViewModel(androidContext(), get()) }
-    viewModel { TerminalViewModel(get(), get(), get()) }
+    viewModel { TerminalViewModel(androidContext(), get(), get(), get()) }
     viewModel { PortMapViewModel(get(), get()) }
 }

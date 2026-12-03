@@ -565,6 +565,18 @@
     <string name="pm_hint_remote_port">例如 80</string>
 
     <string name="term_title_active">终端</string>
+    <string name="term_font_title">终端字体</string>
+    <string name="term_font_default">系统默认等宽字体</string>
+    <string name="term_font_size">字号 %1$d sp</string>
+    <string name="term_font_local">本机字体</string>
+    <string name="term_font_remote">远端字体</string>
+    <string name="term_font_search">搜索字体</string>
+    <string name="term_font_monospace">仅等宽字体</string>
+    <string name="term_font_remote_connect">连接并解锁远端终端后可查看其字体。</string>
+    <string name="term_font_remote_error">无法加载远端字体，请检查连接后重试。</string>
+    <string name="term_font_downloading">正在下载字体…</string>
+    <string name="term_font_loading">正在加载字体…</string>
+    <string name="term_font_empty">没有匹配的字体</string>
     <string name="term_title_idle">终端远控</string>
     <string name="term_new">新建</string>
     <string name="term_cd_new_tab">新建标签</string>

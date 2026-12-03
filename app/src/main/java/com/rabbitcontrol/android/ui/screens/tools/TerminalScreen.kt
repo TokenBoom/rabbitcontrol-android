@@ -41,6 +41,7 @@ import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Terminal
+import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material.icons.rounded.ViewSidebar
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -63,11 +64,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -105,6 +108,10 @@ fun TerminalScreen(
     val ctrlSticky by viewModel.ctrlSticky.collectAsStateWithLifecycle()
     val error by viewModel.error.collectAsStateWithLifecycle()
     val prefs by viewModel.prefs.collectAsStateWithLifecycle()
+    val typeface by viewModel.typeface.collectAsStateWithLifecycle()
+    val terminalFontFamily = remember(typeface) { FontFamily(typeface) }
+    val fontSettings by viewModel.fontSettings.collectAsStateWithLifecycle()
+    var showFontSettings by rememberSaveable { mutableStateOf(false) }
     val savedDeviceIds by viewModel.savedDeviceIds.collectAsStateWithLifecycle()
 
     var renameTarget by remember { mutableStateOf<TerminalSessionSummary?>(null) }
@@ -136,6 +143,13 @@ fun TerminalScreen(
                 contentColor = if (inInteractiveTerm) SessionPalette.text else palette.text,
                 mutedColor = if (inInteractiveTerm) SessionPalette.muted else palette.muted,
                 actions = {
+                    IconButton(onClick = { showFontSettings = true }, modifier = Modifier.size(44.dp)) {
+                        Icon(
+                            Icons.Rounded.TextFields,
+                            contentDescription = stringResource(R.string.term_font_title),
+                            tint = if (inInteractiveTerm) SessionPalette.muted else palette.muted,
+                        )
+                    }
                     if (isExpanded && (sessions.isNotEmpty() || inInteractiveTerm)) {
                         IconButton(
                             onClick = { sidebarVisible = !sidebarVisible },
@@ -424,6 +438,16 @@ fun TerminalScreen(
                     }
                     val termFontSp = prefs.terminalFontSizeSp.toFloat()
                     val termLineHeightSp = (termFontSp * 1.38f)
+                    val textMeasurer = rememberTextMeasurer()
+                    val density = LocalDensity.current
+                    val cellWidth = remember(textMeasurer, terminalFontFamily, termFontSp) {
+                        textMeasurer.measure(
+                            text = "00000000",
+                            style = TextStyle(fontFamily = terminalFontFamily, fontSize = termFontSp.sp),
+                            maxLines = 1,
+                        ).size.width / 8f
+                    }.coerceAtLeast(1f)
+                    val lineHeight = with(density) { termLineHeightSp.sp.toPx() }.coerceAtLeast(1f)
 
                     BoxWithConstraints(
                         modifier = Modifier
@@ -432,15 +456,15 @@ fun TerminalScreen(
                             .background(SessionPalette.trackpad)
                             .padding(10.dp),
                     ) {
-                        val estCols = (maxWidth.value / (termFontSp * 0.6f)).toInt().coerceIn(36, 180)
-                        val estRows = (maxHeight.value / termLineHeightSp).toInt().coerceIn(12, 80)
+                        val estCols = (constraints.maxWidth / cellWidth).toInt().coerceIn(24, 240)
+                        val estRows = (constraints.maxHeight / lineHeight).toInt().coerceIn(10, 120)
                         LaunchedEffect(estCols, estRows) {
                             viewModel.updateGridSize(estCols, estRows)
                         }
 
                         Text(
                             text = renderedText,
-                            fontFamily = FontFamily.Monospace,
+                            fontFamily = terminalFontFamily,
                             fontSize = termFontSp.sp,
                             lineHeight = termLineHeightSp.sp,
                             color = SessionPalette.text,
@@ -479,7 +503,7 @@ fun TerminalScreen(
                             TermKeyChip("~") { viewModel.sendTextOrCommand("~") }
                             TermKeyChip("/") { viewModel.sendTextOrCommand("/") }
                             TermKeyChip("A-") { viewModel.adjustFontSize(-1) }
-                            TermKeyChip("${prefs.terminalFontSizeSp}") {}
+                            TermKeyChip("${prefs.terminalFontSizeSp}") { showFontSettings = true }
                             TermKeyChip("A+") { viewModel.adjustFontSize(1) }
                             TermKeyChip(stringResource(R.string.term_clear_screen)) { viewModel.clearActiveBuffer() }
                         }
@@ -505,7 +529,7 @@ fun TerminalScreen(
                                         inputLine = next
                                     }
                                 },
-                                textStyle = TextStyle(color = SessionPalette.text, fontFamily = FontFamily.Monospace, fontSize = 14.sp),
+                                textStyle = TextStyle(color = SessionPalette.text, fontFamily = terminalFontFamily, fontSize = 14.sp),
                                 cursorBrush = SolidColor(SessionPalette.accent),
                                 singleLine = true,
                                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
@@ -718,6 +742,22 @@ fun TerminalScreen(
                 }
             }
         }
+    }
+
+    if (showFontSettings) {
+        TerminalFontDialog(
+            prefs = prefs,
+            fontFamily = terminalFontFamily,
+            state = fontSettings,
+            remoteAvailable = sessionState.status is SessionStatus.Streaming &&
+                sessionState.toolPermissions.allowTerminal && !showUnlockModal,
+            onLoadLocal = viewModel::loadLocalFonts,
+            onLoadRemote = viewModel::loadRemoteFonts,
+            onSelectLocal = viewModel::selectLocalFont,
+            onSelectRemote = viewModel::selectRemoteFont,
+            onAdjustSize = viewModel::adjustFontSize,
+            onDismiss = { showFontSettings = false },
+        )
     }
 
     LaunchedEffect(error) {

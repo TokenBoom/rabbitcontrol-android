@@ -7,7 +7,7 @@
 ## 1. 整体架构
 
 - **原生层跨仓拆分**：原 Rust / NDK / JNI 桥接层现独立维护于 [`TokenBoom/rabbitcontrol-android-media`](https://github.com/TokenBoom/rabbitcontrol-android-media)。当 `TokenBoom/rabbitcontrol-core` 发版时，会自动派发至 `rabbitcontrol-android-media` 编译 16 KB 页对齐的 `librabbitcontrol_android-arm64-v8a.so`、生成 `core-manifest.json` 并用组织私钥签名后回传至 `TokenBoom/rabbitcontrol-core` Release。
-- **APK 基线内核**：构建本仓 APK 前先通过 [`scripts/fetch-core-android.sh`](../scripts/fetch-core-android.sh) 从 `TokenBoom/rabbitcontrol-core` Release 下载预编译 `.so`（校验 ECDSA P-256 签名、`abiVersion`、SHA-256 与 16 KB 页对齐后写入 `vendor/jniLibs/arm64-v8a/`），并将其内置到 APK 中用于离线首次启动和异常回滚兜底。如果安装了更新的 APK 且其内置内核版本 ≥ 本地动态内核版本，App 会自动切换回 APK 内置内核。
+- **APK 基线内核**：构建本仓 APK 前先通过 [`scripts/fetch-core-android.sh`](../scripts/fetch-core-android.sh) 从固定的 GitHub Release 下载预编译 `.so`（校验 ECDSA P-256 签名、`abiVersion`、SHA-256 与 16 KB 页对齐后写入 `vendor/jniLibs/arm64-v8a/`），并将其内置到 APK 中用于离线首次启动和异常回滚兜底。如果安装了更新的 APK 且其内置内核版本 ≥ 本地动态内核版本，App 会自动切换回 APK 内置内核。
 - **动态内核包**：随 `TokenBoom/rabbitcontrol-core` 统一 Release（及历史 `core-v*` 兜底）发布，包含：
   - `release-manifest.json`（统一多平台清单，索引 `platforms.android.artifacts`）
   - `librabbitcontrol_android-arm64-v8a.so`（强制 16 KB ELF 页对齐）
@@ -43,14 +43,14 @@ chmod +x scripts/gen-core-signing-key.sh
   1. 在 [`TokenBoom/rabbitcontrol-core`](https://github.com/TokenBoom/rabbitcontrol-core) 打 `v*` Tag 或触发发布工作流；
   2. `core` 流水线派发至 [`TokenBoom/rabbitcontrol-android-media`](https://github.com/TokenBoom/rabbitcontrol-android-media) 编译 `arm64-v8a` `.so`、生成 `core-manifest.json` 并使用组织级 `CORE_SIGNING_PRIVATE_KEY_PEM` 签名，回传产物至 `rabbitcontrol-core` Release；
   3. Android 端（[CoreUpdateManager.kt](../app/src/main/java/com/rabbitcontrol/android/core/update/CoreUpdateManager.kt)）优先从 `https://github.com/TokenBoom/rabbitcontrol-core/releases/latest/download/release-manifest.json` 获取更新；
-  4. 构建 Android APK 时执行 `./scripts/fetch-core-android.sh`，默认拉取 `v0.2.43` 预编译 `.so` 及签名清单。可通过 `RC_CORE_TAG` 指定其他版本，或用 `RC_LOCAL_ANDROID_SO=/path/to/librabbitcontrol_android.so` 本地联调。
+  4. 构建 Android APK 时执行 `./scripts/fetch-core-android.sh`。默认拉取 `TokenBoom/rabbitcontrol-android-media` 的签名产物 `android-v0.2.43-terminal-fonts.1`，它基于 Core `v0.2.43` 并包含终端字体 JNI。可通过 `RC_CORE_TAG` 指定 Core 发布版本，或用 `RC_LOCAL_ANDROID_SO=/path/to/librabbitcontrol_android.so` 本地联调。
 
 ---
 
 ## 4. 跨仓 JNI 签名与 ABI 版本升级流程
 
 - `CORE_ABI_VERSION` 同时定义在 `TokenBoom/rabbitcontrol-android-media` 的 `src/lib.rs` 与本仓 [app/build.gradle.kts](../app/build.gradle.kts)（当前为 `2`）。
-- **仅修复/优化 `rabbitcontrol-core` 或 `rabbitcontrol-android-media` 内部逻辑**：保持 `CORE_ABI_VERSION` 不变，旧版 App 可直接热更新下载生效，本仓重新运行 `./scripts/fetch-core-android.sh --force` 即可集成最新内核。
+- **仅修复/优化 `rabbitcontrol-core` 或 `rabbitcontrol-android-media` 内部逻辑**：保持 `CORE_ABI_VERSION` 不变，旧版 App 可直接热更新下载生效。更新 APK 基线时，先核对新发布产物，再更新脚本中固定的版本。
 - **修改了 [Core.kt](../app/src/main/java/com/rabbitcontrol/android/session/Core.kt) 的 JNI 签名或改变了 Kotlin 侧依赖的 JSON 结构**：
   1. 在 `TokenBoom/rabbitcontrol-android-media` 同步修改 JNI 接口并递增 `CORE_ABI_VERSION`（例如 `2 -> 3`），发版产出对应 `abiVersion = 3` 的预编译 `.so`；
   2. 在本仓同步更新 [Core.kt](../app/src/main/java/com/rabbitcontrol/android/session/Core.kt)、递增 [app/build.gradle.kts](../app/build.gradle.kts) 中的 `coreAbiVersion`（与 [scripts/fetch-core-android.sh](../scripts/fetch-core-android.sh) 默认或传参期望值一致），拉取新产物验证后发布新版 APK。
