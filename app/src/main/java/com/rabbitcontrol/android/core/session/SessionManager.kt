@@ -65,6 +65,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.util.concurrent.atomic.AtomicLong
 
 sealed interface SessionStatus {
     data object Idle : SessionStatus
@@ -79,6 +80,18 @@ sealed interface SessionStatus {
         val uiError: RcUiError? = null,
     ) : SessionStatus
 }
+
+internal fun SessionStatus.holdsRemoteSession(): Boolean =
+    this is SessionStatus.Streaming ||
+        this is SessionStatus.Switching ||
+        this is SessionStatus.Reconnecting
+
+internal fun SessionStatus.shouldDisconnectOnBack(): Boolean =
+    this is SessionStatus.Connecting ||
+        this is SessionStatus.Switching ||
+        this is SessionStatus.Reconnecting ||
+        this is SessionStatus.Error ||
+        this is SessionStatus.Ended
 
 @Immutable
 data class ActiveSessionState(
@@ -108,6 +121,50 @@ data class ActiveSessionState(
     val remoteUpdateProgress: RemoteUpdateProgressModel? = null,
     val remoteUpdateCheckInfo: RemoteUpdateCheckInfo? = null,
 )
+
+internal fun ActiveSessionState.isDeviceActivelyConnected(deviceId: String): Boolean =
+    targetId == deviceId &&
+        status is SessionStatus.Streaming &&
+        negotiated != null &&
+        !(toolsOnly || mediaPaused)
+
+internal fun ActiveSessionState.withEndedStatus(
+    reason: String,
+    recoverable: Boolean,
+    uiError: RcUiError?,
+): ActiveSessionState =
+    copy(
+        status = SessionStatus.Ended(reason, recoverable, uiError),
+        negotiated = null,
+        targetBitrateBps = null,
+        appliedAutoBitrateBps = null,
+        firstFrameSeen = false,
+        displayConfig = displayConfig?.copy(
+            maxFps = 0,
+            adaptiveReason = null,
+            requestedWidth = 0,
+            requestedHeight = 0,
+            requestedFps = 0,
+        ),
+    )
+
+internal fun formatSessionErrorDetail(uiError: RcUiError?): String? {
+    if (uiError == null) return null
+    val code = uiError.code.trim()
+    val detail = uiError.detail?.trim().orEmpty()
+    if (code.isEmpty() && uiError.status == null && detail.isEmpty()) return null
+    return buildString {
+        if (code.isNotEmpty()) append("code: $code")
+        uiError.status?.let {
+            if (isNotEmpty()) append('\n')
+            append("status: $it")
+        }
+        if (detail.isNotEmpty()) {
+            if (isNotEmpty()) append('\n')
+            append("detail: $detail")
+        }
+    }
+}
 
 sealed interface FileToolEvent {
     data class RemoteDir(val path: String, val entries: List<RemoteFileEntry>, val error: String?) : FileToolEvent
@@ -155,8 +212,11 @@ class SessionManager(
     private val portMapRuleStore: PortMapRuleStore,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val lifecycleEpoch = AtomicLong(0L)
     private var pollJob: Job? = null
     private var backgroundLockJob: Job? = null
+    @Volatile
+    private var pendingDisconnectJob: Job? = null
     private var multicastLock: WifiManager.MulticastLock? = null
 
     private var lastRequestTarget: String = ""
@@ -221,6 +281,19 @@ class SessionManager(
                 ),
             )
         }
+        val myEpoch = lifecycleEpoch.incrementAndGet()
+        pollJob?.cancel()
+        pollJob = null
+        backgroundLockJob?.cancel()
+        backgroundLockJob = null
+        pendingDisconnectJob?.join()
+        if (lifecycleEpoch.get() != myEpoch) {
+            return@withContext Result.failure(
+                IllegalStateException(
+                    AppStrings.get(R.string.session_err_cancelled, "连接已取消"),
+                ),
+            )
+        }
         val prefs = prefsStore.state.value
         val effectiveMode = if (forceRelay) ConnectionModePref.TcpRelay else prefs.connectionMode
         val effectiveForceRelay = forceRelay || effectiveMode == ConnectionModePref.TcpRelay
@@ -276,12 +349,26 @@ class SessionManager(
         val result = runCatching {
             val resp = JSONObject(Core.openSession(req.toString()))
             Log.i("RC_DIAG", "openSession resp=$resp")
+            if (lifecycleEpoch.get() != myEpoch) {
+                runCatching { Core.disconnectSession(false) }
+                throw IllegalStateException(
+                    AppStrings.get(R.string.session_err_cancelled, "连接已取消"),
+                )
+            }
             if (resp.optBoolean("cancelled", false)) {
                 throw IllegalStateException(
                     AppStrings.get(R.string.session_err_cancelled, "连接已取消"),
                 )
             }
             resp
+        }
+        if (result.isSuccess && lifecycleEpoch.get() != myEpoch) {
+            runCatching { Core.disconnectSession(false) }
+            return@withContext Result.failure(
+                IllegalStateException(
+                    AppStrings.get(R.string.session_err_cancelled, "连接已取消"),
+                ),
+            )
         }
         result.onSuccess {
             historyStore.recordRecent(targetId)
@@ -300,19 +387,27 @@ class SessionManager(
                     AppStrings.get(R.string.session_mode_control, "远程桌面控制")
                 },
             )
-            startPolling()
+            if (lifecycleEpoch.get() == myEpoch) {
+                startPolling()
+            }
         }.onFailure { err ->
-            Log.w("RC_DIAG", "openSession failed: ${err.message}", err)
-            releaseMulticastLock()
             val uiErr = RcUiErrorCodec.fromThrowable(
                 err,
                 fallbackCode = RcErrorCodes.SESSION_DISCONNECTED,
                 fallbackMessage = AppStrings.get(R.string.session_err_connect_failed, "连接建立失败"),
             )
-            _state.value = _state.value.copy(
-                status = SessionStatus.Error(uiErr.message.ifBlank { uiErr.title }, uiErr),
+            Log.w(
+                "RC_DIAG",
+                "openSession failed: code=${uiErr.code} msg=${err.message} detail=${uiErr.detail}",
+                err,
             )
-            SessionForegroundService.stop(context)
+            if (lifecycleEpoch.get() == myEpoch) {
+                releaseMulticastLock()
+                _state.value = _state.value.copy(
+                    status = SessionStatus.Error(uiErr.message.ifBlank { uiErr.title }, uiErr),
+                )
+                SessionForegroundService.stop(context)
+            }
         }
         result.map { }
     }
@@ -806,6 +901,7 @@ class SessionManager(
     }
 
     fun disconnect(lockRemote: Boolean = false) {
+        lifecycleEpoch.incrementAndGet()
         pollJob?.cancel()
         pollJob = null
         backgroundLockJob?.cancel()
@@ -813,8 +909,9 @@ class SessionManager(
         clipboardBridge.stop()
         lastAutoBitrateSentBps = 0
         lastAdaptiveNoticeKey = null
-        scope.launch {
-            Core.disconnectSession(lockRemote)
+        pendingDisconnectJob = scope.launch {
+            runCatching { Core.disconnectSession(lockRemote) }
+                .onFailure { err -> Log.w("RC_DIAG", "disconnectSession failed: ${err.message}", err) }
         }
         releaseMulticastLock()
         SessionForegroundService.stop(context)
@@ -825,6 +922,7 @@ class SessionManager(
             status = SessionStatus.Idle,
             negotiated = null,
             targetBitrateBps = null,
+            appliedAutoBitrateBps = null,
             displayConfig = null,
             firstFrameSeen = false,
             toolPermissions = ToolPermissionsModel(),
@@ -1177,22 +1275,26 @@ class SessionManager(
                     } else {
                         NativeErrorLocalizer.localize(rawReason)
                     }
-                Log.i("RC_DIAG", "sessionUpdate ended reason=$reason recoverable=$recoverable code=${uiErr?.code}")
+                Log.i(
+                    "RC_DIAG",
+                    "sessionUpdate ended reason=$reason recoverable=$recoverable code=${uiErr?.code} rawReason=$rawReason detail=${uiErr?.detail}",
+                )
+                backgroundLockJob?.cancel()
+                backgroundLockJob = null
+                pollJob?.cancel()
+                pollJob = null
                 clipboardBridge.stop()
                 releaseMulticastLock()
                 SessionForegroundService.stop(context)
                 lastAdaptiveNoticeKey = null
-                _state.value = _state.value.copy(
-                    status = SessionStatus.Ended(reason, recoverable, uiErr),
-                    displayConfig = _state.value.displayConfig?.copy(
-                        maxFps = 0,
-                        adaptiveReason = null,
-                        requestedWidth = 0,
-                        requestedHeight = 0,
-                        requestedFps = 0,
-                    ),
-                )
-                pollJob?.cancel()
+                _state.value = _state.value.withEndedStatus(reason, recoverable, uiErr)
+                val endedEpoch = lifecycleEpoch.get()
+                pendingDisconnectJob = scope.launch {
+                    if (lifecycleEpoch.get() == endedEpoch) {
+                        runCatching { Core.disconnectSession(false) }
+                            .onFailure { err -> Log.w("RC_DIAG", "disconnectSession on ended failed: ${err.message}", err) }
+                    }
+                }
             }
         }
     }

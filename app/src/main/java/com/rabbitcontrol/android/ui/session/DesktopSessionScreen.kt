@@ -2,6 +2,7 @@ package com.rabbitcontrol.android.ui.session
 
 import android.content.res.Configuration
 import android.view.HapticFeedbackConstants
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -45,8 +46,12 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.Mouse
@@ -116,6 +121,8 @@ import com.rabbitcontrol.android.core.nativebridge.HudSnapshotModel
 import com.rabbitcontrol.android.core.nativebridge.MediaDiagnosticsModel
 import com.rabbitcontrol.android.core.nativebridge.formatVideoCodecLabel
 import com.rabbitcontrol.android.core.session.SessionStatus
+import com.rabbitcontrol.android.core.session.formatSessionErrorDetail
+import com.rabbitcontrol.android.core.session.shouldDisconnectOnBack
 import com.rabbitcontrol.android.core.video.NativeVideoStageView
 import com.rabbitcontrol.android.session.Core
 import com.rabbitcontrol.android.ui.components.RabbitDialog
@@ -147,6 +154,15 @@ fun DesktopSessionScreen(
     val sidebarConfig by viewModel.sidebarConfig.collectAsStateWithLifecycle()
     val keymapState by viewModel.keymapState.collectAsStateWithLifecycle()
     val keymapEditing by viewModel.keymapEditing.collectAsStateWithLifecycle()
+
+    BackHandler(enabled = drawerOpen || state.status.shouldDisconnectOnBack()) {
+        if (drawerOpen) {
+            viewModel.setDrawerOpen(false)
+        } else {
+            viewModel.disconnect(false)
+            onExitSession()
+        }
+    }
 
     BoxWithConstraints(
         modifier = Modifier
@@ -874,6 +890,8 @@ fun DesktopSessionScreen(
                 val reason = uiErr?.message?.takeIf { it.isNotBlank() }
                     ?: if (st is SessionStatus.Error) st.message else (st as SessionStatus.Ended).reason
                 val suggestion = uiErr?.suggestion?.takeIf { it.isNotBlank() && it != reason }
+                val detailText = formatSessionErrorDetail(uiErr)
+                var showDetail by remember(uiErr?.code, uiErr?.detail) { mutableStateOf(false) }
                 val lowerReason = reason.lowercase()
                 val needsPassword = uiErr?.code == RcErrorCodes.SESSION_AUTH_REJECTED ||
                     lowerReason.contains("password") ||
@@ -898,10 +916,12 @@ fun DesktopSessionScreen(
                         border = BorderStroke(1.dp, SessionPalette.border),
                         modifier = Modifier
                             .width(340.dp)
-                            .padding(horizontal = 16.dp),
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
                     ) {
                         Column(
-                            modifier = Modifier.padding(22.dp),
+                            modifier = Modifier
+                                .verticalScroll(rememberScrollState())
+                                .padding(22.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
                             Text(title, color = SessionPalette.text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
@@ -910,6 +930,45 @@ fun DesktopSessionScreen(
                             if (suggestion != null) {
                                 Spacer(modifier = Modifier.height(6.dp))
                                 Text(suggestion, color = SessionPalette.muted.copy(alpha = 0.85f), fontSize = 12.sp)
+                            }
+                            if (detailText != null) {
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Row(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(RabbitRadius.Sm))
+                                        .clickable { showDetail = !showDetail }
+                                        .padding(horizontal = 6.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Text(
+                                        text = stringResource(
+                                            if (showDetail) R.string.err_hide_detail else R.string.err_show_detail,
+                                        ),
+                                        fontSize = 12.sp,
+                                        color = SessionPalette.muted,
+                                    )
+                                    Icon(
+                                        imageVector = if (showDetail) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                        contentDescription = null,
+                                        tint = SessionPalette.muted,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
+                                if (showDetail) {
+                                    Text(
+                                        text = detailText,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 11.sp,
+                                        color = SessionPalette.muted,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(RabbitRadius.Sm))
+                                            .background(SessionPalette.trackpad)
+                                            .border(1.dp, SessionPalette.border, RoundedCornerShape(RabbitRadius.Sm))
+                                            .padding(10.dp),
+                                    )
+                                }
                             }
                             Spacer(modifier = Modifier.height(12.dp))
                             SessionOverlayConnectionModeBar(
@@ -972,7 +1031,10 @@ fun DesktopSessionScreen(
                                 }
                             }
                             Spacer(modifier = Modifier.height(6.dp))
-                            TextButton(onClick = onExitSession) { Text(stringResource(R.string.common_back), color = SessionPalette.muted) }
+                            TextButton(onClick = {
+                                viewModel.disconnect(false)
+                                onExitSession()
+                            }) { Text(stringResource(R.string.common_back), color = SessionPalette.muted) }
                         }
                     }
                 }
