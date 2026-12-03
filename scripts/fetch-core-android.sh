@@ -11,7 +11,7 @@
 #
 # 环境变量:
 #   RC_CORE_REPO             指定 GitHub 仓库（单独指定 RC_CORE_TAG 时使用 TokenBoom/rabbitcontrol-core）
-#   RC_CORE_TAG              指定 Release 标签（可用 latest；单独指定 RC_CORE_REPO 时使用 v0.2.43）
+#   RC_CORE_TAG              指定 Release 标签（可用 latest；单独指定 RC_CORE_REPO 时使用 v0.2.44）
 #   GH_TOKEN / GITHUB_TOKEN  可选令牌（公开仓库无需配置，CI 中传入可避免限流）
 #   RC_EXPECTED_ABI_VERSION  期望匹配的 CORE_ABI_VERSION（默认 2）
 #   RC_LOCAL_ANDROID_SO      本地预编译 .so 路径（设置后跳过远端下载，方便 Rust 与 Kotlin 联合调试）
@@ -45,13 +45,13 @@ PUBLIC_KEY_PEM="$ANDROID_REPO/app/core-signing-public.pem"
 
 ABI="arm64-v8a"
 EXPECTED_ABI_VERSION="${RC_EXPECTED_ABI_VERSION:-2}"
-BUNDLED_CORE_TAG="v0.2.43"
+BUNDLED_CORE_TAG="v0.2.44"
 if [[ -n "${RC_CORE_REPO:-}" || -n "${RC_CORE_TAG:-}" ]]; then
     CORE_REPO="${RC_CORE_REPO:-TokenBoom/rabbitcontrol-core}"
     CORE_TAG="${RC_CORE_TAG:-$BUNDLED_CORE_TAG}"
 else
     CORE_REPO="TokenBoom/rabbitcontrol-android-media"
-    CORE_TAG="android-v0.2.43-terminal-fonts.1"
+    CORE_TAG="android-v0.2.44-device-metadata.1"
 fi
 LOCAL_SO_OVERRIDE="${RC_LOCAL_ANDROID_SO:-}"
 
