@@ -1066,4 +1066,19 @@
     <string name="updates_up_to_date">Up to date</string>
     <string name="proxy_save_btn">Save Proxy Settings</string>
     <string name="network_summary_proxy_tag">Proxy</string>
+    <string name="debug_log_section_title">Diagnostics &amp; Debug Logs</string>
+    <string name="debug_log_status_active">Enabled</string>
+    <string name="debug_log_status_pending_restart">Restart Needed</string>
+    <string name="debug_log_status_off">Off</string>
+    <string name="debug_log_switch_title">Debug Log Output (1s Frame &amp; P2P Trace)</string>
+    <string name="debug_log_switch_sub">Records 1s capture/encode/network/P2P diagnostics (debug-client.log &amp; debug-host.log, auto-rotated at 16 MB). Zero file I/O overhead when off.</string>
+    <string name="debug_log_restart_hint">Native core logging toggle saved. Restart the app to apply (sharing logs still includes current app runtime logs).</string>
+    <string name="debug_log_files_summary">Core logs: %1$d file(s) · %2$s</string>
+    <string name="debug_log_files_empty">No core log files yet (sharing still includes current app logs &amp; device info)</string>
+    <string name="debug_log_share_btn">Share Logs</string>
+    <string name="debug_log_exporting">Packaging…</string>
+    <string name="debug_log_clear_btn">Clear</string>
+    <string name="debug_log_share_chooser">Share RabbitControl Debug Logs</string>
+    <string name="debug_log_share_failed">Failed to share logs: %1$s</string>
+    <string name="debug_log_cleared_toast">Cleared %1$d log file(s)</string>
 </resources>

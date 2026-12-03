@@ -7,6 +7,7 @@ import android.content.res.Configuration
 import android.os.Bundle
 import com.rabbitcontrol.android.core.data.AccountRepository
 import com.rabbitcontrol.android.core.data.AppLockStore
+import com.rabbitcontrol.android.core.diag.DebugLogManager
 import com.rabbitcontrol.android.core.i18n.AppLocaleManager
 import com.rabbitcontrol.android.core.nativebridge.NativeLibraryLoader
 import com.rabbitcontrol.android.core.nativebridge.NativeRuntimeBootstrap
@@ -27,6 +28,7 @@ class RabbitControlApp : Application() {
     override fun onCreate() {
         super.onCreate()
         AppLocaleManager.init(this)
+        DebugLogManager.applyProcessEnvFromSavedPref(this)
         NativeLibraryLoader.bindApplication(this)
         // Kick off hardware decoder probing & Rust runtime initialization off the UI thread
         NativeRuntimeBootstrap.startAsync(this)

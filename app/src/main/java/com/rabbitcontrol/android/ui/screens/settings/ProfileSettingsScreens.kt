@@ -43,6 +43,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.AccessibilityNew
+import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircleOutline
 import androidx.compose.material.icons.rounded.ContentCopy
@@ -121,6 +122,7 @@ import com.rabbitcontrol.android.core.data.ProxyConfigStore
 import com.rabbitcontrol.android.core.data.ProxyModeOption
 import com.rabbitcontrol.android.core.data.ProxyProtocolOption
 import com.rabbitcontrol.android.core.data.TouchInputMode
+import com.rabbitcontrol.android.core.diag.DebugLogManager
 import com.rabbitcontrol.android.core.error.RcUiErrorCodec
 import com.rabbitcontrol.android.core.host.HostManager
 import com.rabbitcontrol.android.core.i18n.AppLanguageMode
@@ -2229,9 +2231,24 @@ fun GeneralSettingsScreen(
 ) {
     val palette = LocalRabbitPalette.current
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val lifecycleOwner = LocalLifecycleOwner.current
     val prefsStore: InteractionPrefsStore = koinInject()
+    val coreUpdateManager: CoreUpdateManager = koinInject()
     val prefs by prefsStore.state.collectAsStateWithLifecycle()
     val languageMode by AppLocaleManager.mode.collectAsStateWithLifecycle()
+    var logSummary by remember { mutableStateOf(DebugLogManager.inspectSummary(context.filesDir)) }
+    var exportingLogs by remember { mutableStateOf(false) }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                logSummary = DebugLogManager.inspectSummary(context.filesDir)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     Column(
         modifier = Modifier
@@ -2357,6 +2374,181 @@ fun GeneralSettingsScreen(
                             }
                         }
                     }
+                }
+            }
+
+            RabbitCard(modifier = Modifier.fillMaxWidth()) {
+                val needsRestart = DebugLogManager.needsRestartForNativeCore(prefs.debugLogEnabled)
+                val (statusLabel, statusTone) = when {
+                    needsRestart -> stringResource(R.string.debug_log_status_pending_restart) to StatusTone.Warning
+                    prefs.debugLogEnabled -> stringResource(R.string.debug_log_status_active) to StatusTone.Success
+                    else -> stringResource(R.string.debug_log_status_off) to StatusTone.Muted
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.BugReport,
+                        contentDescription = null,
+                        tint = palette.primaryText,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = stringResource(R.string.debug_log_section_title),
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = palette.text,
+                        modifier = Modifier.weight(1f),
+                    )
+                    RabbitStatusPill(label = statusLabel, tone = statusTone)
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+                RabbitSwitchRow(
+                    title = stringResource(R.string.debug_log_switch_title),
+                    subtitle = stringResource(R.string.debug_log_switch_sub),
+                    checked = prefs.debugLogEnabled,
+                    onCheckedChange = { enabled ->
+                        prefsStore.update { it.copy(debugLogEnabled = enabled) }
+                        DebugLogManager.applyToggle(enabled)
+                        logSummary = DebugLogManager.inspectSummary(context.filesDir)
+                    },
+                )
+
+                if (needsRestart) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(RabbitRadius.Md))
+                            .background(palette.primarySoft)
+                            .border(1.dp, palette.primary.copy(alpha = 0.25f), RoundedCornerShape(RabbitRadius.Md))
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.debug_log_restart_hint),
+                            fontSize = 12.sp,
+                            color = palette.primaryText,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(
+                            onClick = { coreUpdateManager.restartApp() },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.updates_restart_now),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = palette.primary,
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(RabbitRadius.Md))
+                        .background(palette.field)
+                        .border(1.dp, palette.line, RoundedCornerShape(RabbitRadius.Md))
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = if (logSummary.fileCount > 0) {
+                            stringResource(
+                                R.string.debug_log_files_summary,
+                                logSummary.fileCount,
+                                DebugLogManager.formatLogSize(logSummary.totalBytes),
+                            )
+                        } else {
+                            stringResource(R.string.debug_log_files_empty)
+                        },
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = palette.text,
+                    )
+                    Text(
+                        text = logSummary.logDirPath,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 11.sp,
+                        color = palette.muted,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    val shareLabel = stringResource(
+                        if (exportingLogs) R.string.debug_log_exporting else R.string.debug_log_share_btn,
+                    )
+                    val chooserTitle = stringResource(R.string.debug_log_share_chooser)
+                    RabbitPrimaryButton(
+                        label = shareLabel,
+                        busy = exportingLogs,
+                        onClick = {
+                            exportingLogs = true
+                            scope.launch {
+                                val res = withContext(Dispatchers.IO) {
+                                    runCatching {
+                                        DebugLogManager.exportDiagnosticZip(context, prefs.debugLogEnabled)
+                                    }
+                                }
+                                exportingLogs = false
+                                logSummary = DebugLogManager.inspectSummary(context.filesDir)
+                                res.onSuccess { zipFile ->
+                                    runCatching {
+                                        DebugLogManager.shareDiagnosticZip(context, zipFile, chooserTitle)
+                                    }.onFailure { err ->
+                                        RabbitToast.error(
+                                            AppStrings.get(
+                                                R.string.debug_log_share_failed,
+                                                "分享日志失败：${err.message ?: err.javaClass.simpleName}",
+                                                err.message ?: err.javaClass.simpleName,
+                                            ),
+                                        )
+                                    }
+                                }.onFailure { err ->
+                                    RabbitToast.error(
+                                        AppStrings.get(
+                                            R.string.debug_log_share_failed,
+                                            "分享日志失败：${err.message ?: err.javaClass.simpleName}",
+                                            err.message ?: err.javaClass.simpleName,
+                                        ),
+                                    )
+                                }
+                            }
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
+                    RabbitSecondaryButton(
+                        label = stringResource(R.string.debug_log_clear_btn),
+                        enabled = logSummary.fileCount > 0 && !exportingLogs,
+                        onClick = {
+                            scope.launch {
+                                val deleted = withContext(Dispatchers.IO) {
+                                    DebugLogManager.clearLogs(context.filesDir, context.cacheDir)
+                                }
+                                logSummary = DebugLogManager.inspectSummary(context.filesDir)
+                                RabbitToast.info(
+                                    AppStrings.get(
+                                        R.string.debug_log_cleared_toast,
+                                        "已清理 $deleted 个日志文件",
+                                        deleted,
+                                    ),
+                                )
+                            }
+                        },
+                    )
                 }
             }
         }
