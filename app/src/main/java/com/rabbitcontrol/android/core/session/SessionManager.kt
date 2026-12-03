@@ -20,7 +20,6 @@ import com.rabbitcontrol.android.core.error.RcUiErrorException
 import com.rabbitcontrol.android.core.i18n.AppStrings
 import com.rabbitcontrol.android.core.i18n.NativeErrorLocalizer
 import com.rabbitcontrol.android.core.nativebridge.DisplayConfigModel
-import com.rabbitcontrol.android.core.nativebridge.DisplayPresetModel
 import com.rabbitcontrol.android.core.nativebridge.FileTransferItem
 import com.rabbitcontrol.android.core.nativebridge.HostMuteStateModel
 import com.rabbitcontrol.android.core.nativebridge.HudSnapshotModel
@@ -38,7 +37,7 @@ import com.rabbitcontrol.android.core.nativebridge.TerminalLockStateModel
 import com.rabbitcontrol.android.core.nativebridge.TerminalSessionSummary
 import com.rabbitcontrol.android.core.nativebridge.TerminalUnlockResultModel
 import com.rabbitcontrol.android.core.nativebridge.ToolPermissionsModel
-import com.rabbitcontrol.android.core.nativebridge.parseHighRefreshAdvisory
+import com.rabbitcontrol.android.core.nativebridge.parseDisplayConfig
 import com.rabbitcontrol.android.core.nativebridge.parseRemoteHostVersion
 import com.rabbitcontrol.android.core.nativebridge.parseRemoteUpdateProgress
 import com.rabbitcontrol.android.core.nativebridge.parseTerminalLockState
@@ -172,6 +171,8 @@ class SessionManager(
     private var autoBitrateEnabled: Boolean = true
     @Volatile
     private var lastAutoBitrateSentBps: Int = 0
+    @Volatile
+    private var lastAdaptiveNoticeKey: String? = null
 
     private val _state = MutableStateFlow(ActiveSessionState())
     val state: StateFlow<ActiveSessionState> = _state.asStateFlow()
@@ -233,6 +234,7 @@ class SessionManager(
         portMapRestoredForSession = false
         autoBitrateEnabled = true
         lastAutoBitrateSentBps = 0
+        lastAdaptiveNoticeKey = null
 
         NativeRuntimeBootstrap.ensureReady(context)
         Core.setPreferHardwareDecode(prefs.preferHardwareDecode)
@@ -427,23 +429,37 @@ class SessionManager(
     }
 
     fun setStreamParams(width: Int, height: Int, fps: Int) {
-        Log.i("RC_DIAG", "setStreamParams ${width}x${height}@${fps}")
+        val cur = _state.value
+        val maxFps = cur.displayConfig?.maxFps ?: 0
+        val effectiveFps = when {
+            width <= 0 && height <= 0 && fps > 0 && maxFps > 0 && fps > maxFps -> {
+                Log.w("RC_DIAG", "setStreamParams blocked: fps=$fps > maxFps=$maxFps")
+                return
+            }
+            fps > 0 && maxFps > 0 && fps > maxFps -> maxFps
+            else -> fps
+        }
+        Log.i("RC_DIAG", "setStreamParams ${width}x${height}@${effectiveFps}")
         Core.sendSessionCommand(
             JSONObject()
                 .put("type", "set_stream_params")
                 .put("width", width)
                 .put("height", height)
-                .put("fps", fps)
+                .put("fps", effectiveFps)
                 .toString(),
         )
-        val cur = _state.value
+        lastAdaptiveNoticeKey = null
         val updatedDc = cur.displayConfig?.let { dc ->
             dc.copy(
                 width = if (width > 0) width else dc.width,
                 height = if (height > 0) height else dc.height,
                 displayWidth = if (width > 0 && dc.displayWidth > 0) width else dc.displayWidth,
                 displayHeight = if (height > 0 && dc.displayHeight > 0) height else dc.displayHeight,
-                fps = if (fps > 0) fps else dc.fps,
+                fps = if (effectiveFps > 0) effectiveFps else dc.fps,
+                adaptiveReason = null,
+                requestedWidth = 0,
+                requestedHeight = 0,
+                requestedFps = 0,
             )
         }
         _state.value = cur.copy(displayConfig = updatedDc)
@@ -796,6 +812,7 @@ class SessionManager(
         backgroundLockJob = null
         clipboardBridge.stop()
         lastAutoBitrateSentBps = 0
+        lastAdaptiveNoticeKey = null
         scope.launch {
             Core.disconnectSession(lockRemote)
         }
@@ -971,52 +988,16 @@ class SessionManager(
                 }
             }
             "display_config" -> if (data != null) {
-                val presetsArr = data.optJSONArray("presets")
-                val presets = if (presetsArr != null) {
-                    List(presetsArr.length()) { idx ->
-                        val p = presetsArr.getJSONObject(idx)
-                        DisplayPresetModel(
-                            width = p.optInt("width"),
-                            height = p.optInt("height"),
-                            label = p.optString("label"),
-                            isNative = p.optBoolean("is_native"),
-                            isHidpi = p.optBoolean("is_hidpi"),
-                        )
-                    }
-                } else {
-                    emptyList()
-                }
-                val supportedCodecsArr = data.optJSONArray("supported_codecs")
-                val supportedCodecs = if (supportedCodecsArr != null) {
-                    buildList {
-                        for (idx in 0 until supportedCodecsArr.length()) {
-                            val item = supportedCodecsArr.optString(idx).trim().lowercase()
-                            if (item.isNotEmpty() && item != "null") add(item)
-                        }
-                    }
-                } else {
-                    emptyList()
-                }
-                val codec = data.optString("codec").trim().lowercase().takeIf { it.isNotEmpty() && it != "null" }
-                val advisory = parseHighRefreshAdvisory(data.optJSONObject("advisory"))
-                val nextDc = DisplayConfigModel(
-                    width = data.optInt("width"),
-                    height = data.optInt("height"),
-                    fps = data.optInt("fps"),
-                    nativeWidth = data.optInt("native_width"),
-                    nativeHeight = data.optInt("native_height"),
-                    maxFps = data.optInt("max_fps"),
-                    presets = presets,
-                    codec = codec,
-                    supportedCodecs = supportedCodecs,
-                    clientSupportsHevc = data.optBoolean("client_supports_hevc", false),
-                    advisory = advisory,
-                    displayWidth = data.optInt("display_width", 0),
-                    displayHeight = data.optInt("display_height", 0),
-                    displayHidpi = data.optBoolean("display_hidpi", false),
-                )
+                val nextDc = parseDisplayConfig(data)
                 _state.value = _state.value.copy(displayConfig = nextDc)
                 maybeSyncAutoBitrate(nextDc.width, nextDc.height, nextDc.fps)
+                val noticeKey = nextDc.adaptiveNoticeKey()
+                if (noticeKey == null) {
+                    lastAdaptiveNoticeKey = null
+                } else if (noticeKey != lastAdaptiveNoticeKey) {
+                    lastAdaptiveNoticeKey = noticeKey
+                    formatAdaptiveNoticeText(nextDc)?.let { RabbitToast.info(it) }
+                }
             }
             "privacy_state" -> if (data != null) {
                 val supported = data.optBoolean("supported", false)
@@ -1200,7 +1181,17 @@ class SessionManager(
                 clipboardBridge.stop()
                 releaseMulticastLock()
                 SessionForegroundService.stop(context)
-                _state.value = _state.value.copy(status = SessionStatus.Ended(reason, recoverable, uiErr))
+                lastAdaptiveNoticeKey = null
+                _state.value = _state.value.copy(
+                    status = SessionStatus.Ended(reason, recoverable, uiErr),
+                    displayConfig = _state.value.displayConfig?.copy(
+                        maxFps = 0,
+                        adaptiveReason = null,
+                        requestedWidth = 0,
+                        requestedHeight = 0,
+                        requestedFps = 0,
+                    ),
+                )
                 pollJob?.cancel()
             }
         }
@@ -1478,3 +1469,50 @@ private fun JSONObject.toTerminalSessionSummary(): TerminalSessionSummary = Term
     attached = optBoolean("attached"),
     createdAtUnixSec = if (has("createdAtUnixSec")) optLong("createdAtUnixSec") else optLong("created_at_unix_sec"),
 )
+
+internal fun formatAdaptiveNoticeText(dc: DisplayConfigModel): String? {
+    return when (dc.adaptiveReason) {
+        "encode_overload_fps" -> {
+            if (dc.requestedFps > dc.fps && dc.fps > 0) {
+                AppStrings.get(
+                    R.string.cp_adaptive_overload_fps_from_to,
+                    "被控端编码算力吃紧，帧率已自适应调整：${dc.requestedFps} fps → ${dc.fps} fps",
+                    dc.requestedFps,
+                    dc.fps,
+                )
+            } else if (dc.fps > 0) {
+                AppStrings.get(
+                    R.string.cp_adaptive_overload_fps_to,
+                    "被控端编码算力吃紧，帧率已自适应调整至 ${dc.fps} fps",
+                    dc.fps,
+                )
+            } else {
+                null
+            }
+        }
+        "encode_overload_res" -> {
+            if (dc.width <= 0 || dc.height <= 0) {
+                null
+            } else if (dc.requestedWidth > 0 && dc.requestedHeight > 0 &&
+                (dc.requestedWidth != dc.width || dc.requestedHeight != dc.height)
+            ) {
+                AppStrings.get(
+                    R.string.cp_adaptive_overload_res_from_to,
+                    "被控端编码算力吃紧，流分辨率已自适应调整：${dc.requestedWidth}×${dc.requestedHeight} → ${dc.width}×${dc.height}",
+                    dc.requestedWidth,
+                    dc.requestedHeight,
+                    dc.width,
+                    dc.height,
+                )
+            } else {
+                AppStrings.get(
+                    R.string.cp_adaptive_overload_res_to,
+                    "被控端编码算力吃紧，流分辨率已自适应调整至 ${dc.width}×${dc.height}",
+                    dc.width,
+                    dc.height,
+                )
+            }
+        }
+        else -> null
+    }
+}

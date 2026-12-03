@@ -883,6 +883,13 @@
     <string name="cp_advisory_hevc_res">Current resolution exceeds the host encoder high-refresh budget; for full frame rate consider switching to %1$d×%2$d.</string>
     <string name="cp_advisory_switch_hevc">Switch to HEVC</string>
     <string name="cp_advisory_switch_res">Switch to %1$d×%2$d</string>
+    <string name="cp_adaptive_overload_fps_from_to">Host encoder overloaded; frame rate adapted: %1$d fps → %2$d fps</string>
+    <string name="cp_adaptive_overload_fps_to">Host encoder overloaded; frame rate adapted to %1$d fps</string>
+    <string name="cp_adaptive_overload_res_from_to">Host encoder overloaded; stream resolution adapted: %1$d×%2$d → %3$d×%4$d</string>
+    <string name="cp_adaptive_overload_res_to">Host encoder overloaded; stream resolution adapted to %1$d×%2$d</string>
+    <string name="cp_adaptive_stream_badge">Stream %1$d×%2$d</string>
+    <string name="cp_fps_max_cap_badge">Max %1$dHz</string>
+    <string name="cp_fps_max_cap_hint">Capped by host display refresh rate (%1$dHz); higher options are disabled</string>
 
     <string name="cp_displays">Displays</string>
     <string name="cp_display_virtual_tag">Virtual</string>

@@ -43,7 +43,7 @@ chmod +x scripts/gen-core-signing-key.sh
   1. 在 [`TokenBoom/rabbitcontrol-core`](https://github.com/TokenBoom/rabbitcontrol-core) 打 `v*` Tag 或触发发布工作流；
   2. `core` 流水线派发至 [`TokenBoom/rabbitcontrol-android-media`](https://github.com/TokenBoom/rabbitcontrol-android-media) 编译 `arm64-v8a` `.so`、生成 `core-manifest.json` 并使用组织级 `CORE_SIGNING_PRIVATE_KEY_PEM` 签名，回传产物至 `rabbitcontrol-core` Release；
   3. Android 端（[CoreUpdateManager.kt](../app/src/main/java/com/rabbitcontrol/android/core/update/CoreUpdateManager.kt)）优先从 `https://github.com/TokenBoom/rabbitcontrol-core/releases/latest/download/release-manifest.json` 获取更新；
-  4. 构建 Android APK 时执行 `./scripts/fetch-core-android.sh` 拉取预编译 `.so`（支持 `RC_CORE_TAG=v0.2.35` 指定版本或 `RC_LOCAL_ANDROID_SO=/path/to/librabbitcontrol_android.so` 本地联调覆盖）。
+  4. 构建 Android APK 时执行 `./scripts/fetch-core-android.sh` 拉取预编译 `.so`（支持 `RC_CORE_TAG=v0.2.38` 指定版本或 `RC_LOCAL_ANDROID_SO=/path/to/librabbitcontrol_android.so` 本地联调覆盖）。
 
 ---
 

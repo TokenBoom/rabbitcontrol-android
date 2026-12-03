@@ -360,10 +360,30 @@ data class DisplayConfigModel(
     val displayWidth: Int = 0,
     val displayHeight: Int = 0,
     val displayHidpi: Boolean = false,
+    val adaptiveReason: String? = null,
+    val requestedWidth: Int = 0,
+    val requestedHeight: Int = 0,
+    val requestedFps: Int = 0,
 ) {
-    fun activeLogicalWidth(): Int = if (displayWidth > 0 && displayHeight > 0) displayWidth else width
+    fun hasAdaptiveDownscaledStream(): Boolean =
+        adaptiveReason == "encode_overload_res" && width > 0 && height > 0
 
-    fun activeLogicalHeight(): Int = if (displayWidth > 0 && displayHeight > 0) displayHeight else height
+    fun adaptiveNoticeKey(): String? =
+        adaptiveReason?.takeIf { it.isNotBlank() }?.let { "$it|$fps|$width|$height" }
+
+    fun effectiveRequestedFps(): Int = requestedFps.takeIf { it > 0 } ?: fps
+
+    fun activeLogicalWidth(): Int = when {
+        displayWidth > 0 && displayHeight > 0 -> displayWidth
+        hasAdaptiveDownscaledStream() && requestedWidth > 0 && requestedHeight > 0 -> requestedWidth
+        else -> width
+    }
+
+    fun activeLogicalHeight(): Int = when {
+        displayWidth > 0 && displayHeight > 0 -> displayHeight
+        hasAdaptiveDownscaledStream() && requestedWidth > 0 && requestedHeight > 0 -> requestedHeight
+        else -> height
+    }
 
     fun isPresetActive(preset: DisplayPresetModel): Boolean {
         if (preset.width <= 0 || preset.height <= 0) return false
@@ -380,6 +400,20 @@ data class DisplayConfigModel(
             }
             return if (hasOppositeHidpi) preset.isHidpi == displayHidpi else true
         }
+        if (hasAdaptiveDownscaledStream() &&
+            requestedWidth > 0 &&
+            requestedHeight > 0 &&
+            presets.isNotEmpty()
+        ) {
+            val hasRequestedPreset = presets.any { other ->
+                kotlin.math.abs(other.width - requestedWidth) <= 2 &&
+                    kotlin.math.abs(other.height - requestedHeight) <= 2
+            }
+            if (hasRequestedPreset) {
+                return kotlin.math.abs(requestedWidth - preset.width) <= 2 &&
+                    kotlin.math.abs(requestedHeight - preset.height) <= 2
+            }
+        }
         return width > 0 &&
             height > 0 &&
             kotlin.math.abs(width - preset.width) <= 2 &&
@@ -388,6 +422,15 @@ data class DisplayConfigModel(
 
     fun formattedResolutionLabel(): String {
         if (width <= 0 || height <= 0) return ""
+        if (hasAdaptiveDownscaledStream()) {
+            if (displayWidth > 0 && displayHeight > 0) {
+                return if (displayHidpi) "${displayWidth}×${displayHeight} HiDPI" else "${displayWidth}×${displayHeight}"
+            }
+            if (requestedWidth > 0 && requestedHeight > 0) {
+                return "${requestedWidth}×${requestedHeight}"
+            }
+            return "${width}×${height}"
+        }
         return if (displayHidpi &&
             displayWidth > 0 &&
             displayHeight > 0 &&
@@ -398,6 +441,114 @@ data class DisplayConfigModel(
             "${width}×${height}"
         }
     }
+}
+
+@Immutable
+data class FpsMenuOption(
+    val fps: Int,
+    val enabled: Boolean,
+    val selected: Boolean,
+)
+
+val STANDARD_FPS_TIERS: List<Int> = listOf(30, 60, 90, 120, 144, 240)
+
+fun buildFpsMenuOptions(
+    currentFps: Int,
+    maxFps: Int,
+    standardTiers: List<Int> = STANDARD_FPS_TIERS,
+): List<FpsMenuOption> {
+    val hasCap = maxFps > 0
+    val tiers = buildSet {
+        addAll(standardTiers.filter { it > 0 })
+        if (hasCap && maxFps !in this) {
+            add(maxFps)
+        }
+    }.sorted()
+    val enabledTiers = tiers.filter { !hasCap || it <= maxFps }
+    val candidates = if (enabledTiers.isNotEmpty()) enabledTiers else tiers
+    val selectedTier = if (currentFps > 0 && candidates.isNotEmpty()) {
+        if (currentFps in candidates) {
+            currentFps
+        } else {
+            candidates.minWithOrNull(
+                compareBy<Int> { kotlin.math.abs(currentFps - it) }.thenBy { it },
+            )
+        }
+    } else {
+        null
+    }
+    return tiers.map { tier ->
+        FpsMenuOption(
+            fps = tier,
+            enabled = !hasCap || tier <= maxFps,
+            selected = selectedTier == tier,
+        )
+    }
+}
+
+fun parseDisplayConfig(data: JSONObject): DisplayConfigModel {
+    val presetsArr = data.optJSONArray("presets")
+    val presets = if (presetsArr != null) {
+        List(presetsArr.length()) { idx ->
+            val p = presetsArr.getJSONObject(idx)
+            DisplayPresetModel(
+                width = p.optInt("width"),
+                height = p.optInt("height"),
+                label = p.optString("label"),
+                isNative = p.optBoolean("is_native"),
+                isHidpi = p.optBoolean("is_hidpi"),
+            )
+        }
+    } else {
+        emptyList()
+    }
+    val supportedCodecsArr = data.optJSONArray("supported_codecs")
+    val supportedCodecs = if (supportedCodecsArr != null) {
+        buildList {
+            for (idx in 0 until supportedCodecsArr.length()) {
+                val item = supportedCodecsArr.optString(idx).trim().lowercase()
+                if (item.isNotEmpty() && item != "null") add(item)
+            }
+        }
+    } else {
+        emptyList()
+    }
+    val codec = data.optString("codec").trim().lowercase().takeIf { it.isNotEmpty() && it != "null" }
+    val advisory = parseHighRefreshAdvisory(data.optJSONObject("advisory"))
+    val adaptiveReasonRaw = when {
+        data.has("adaptive_reason") && !data.isNull("adaptive_reason") -> data.optString("adaptive_reason")
+        data.has("adaptiveReason") && !data.isNull("adaptiveReason") -> data.optString("adaptiveReason")
+        else -> ""
+    }.trim()
+    val adaptiveReason = adaptiveReasonRaw.takeIf { it.isNotEmpty() && it != "null" }
+    fun optPositiveInt(snake: String, camel: String): Int {
+        val raw = when {
+            data.has(snake) && !data.isNull(snake) -> data.optInt(snake, 0)
+            data.has(camel) && !data.isNull(camel) -> data.optInt(camel, 0)
+            else -> 0
+        }
+        return if (raw > 0) raw else 0
+    }
+    return DisplayConfigModel(
+        width = data.optInt("width"),
+        height = data.optInt("height"),
+        fps = data.optInt("fps"),
+        nativeWidth = data.optInt("native_width"),
+        nativeHeight = data.optInt("native_height"),
+        maxFps = data.optInt("max_fps"),
+        presets = presets,
+        codec = codec,
+        supportedCodecs = supportedCodecs,
+        clientSupportsHevc = data.optBoolean("client_supports_hevc", false),
+        advisory = advisory,
+        displayWidth = data.optInt("display_width", 0),
+        displayHeight = data.optInt("display_height", 0),
+        displayHidpi = data.optBoolean("display_hidpi", false),
+        adaptiveReason = adaptiveReason,
+        requestedWidth = optPositiveInt("requested_width", "requestedWidth"),
+        requestedHeight = optPositiveInt("requested_height", "requestedHeight"),
+        requestedFps = optPositiveInt("requested_fps", "requestedFps"),
+    )
 }
 
 /** Default starting bitrate (bps) for dynamic `"auto"` mode aligned with `rabbitcontrol-core v0.2.14+`. */

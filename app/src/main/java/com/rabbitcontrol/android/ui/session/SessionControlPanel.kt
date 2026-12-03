@@ -121,9 +121,11 @@ import com.rabbitcontrol.android.core.data.TouchInputMode
 import com.rabbitcontrol.android.core.i18n.AppStrings
 import com.rabbitcontrol.android.core.nativebridge.LocalCodecSupport
 import com.rabbitcontrol.android.core.nativebridge.MediaDiagnosticsModel
+import com.rabbitcontrol.android.core.nativebridge.buildFpsMenuOptions
 import com.rabbitcontrol.android.core.nativebridge.formatVideoCodecLabel
 import com.rabbitcontrol.android.core.nativebridge.normalizeVideoCodecId
 import com.rabbitcontrol.android.core.session.ActiveSessionState
+import com.rabbitcontrol.android.core.session.formatAdaptiveNoticeText
 import com.rabbitcontrol.android.ui.components.RabbitToast
 import com.rabbitcontrol.android.ui.theme.RabbitElevation
 import com.rabbitcontrol.android.ui.theme.RabbitRadius
@@ -900,8 +902,17 @@ private fun DisplayTabBody(
         fontSize = 11.sp,
     )
 
+    val adaptiveNotice = dc?.let { formatAdaptiveNoticeText(it) }
     val adv = dc?.advisory
-    if (adv != null && adv.level != "optimal") {
+    if (adaptiveNotice != null) {
+        HorizontalDivider(color = SessionPalette.border, thickness = 1.dp)
+        Text(
+            text = adaptiveNotice,
+            color = SessionPalette.warning,
+            fontSize = 12.sp,
+            lineHeight = 17.sp,
+        )
+    } else if (adv != null && adv.level != "optimal") {
         val recW = adv.recommendedWidth
         val recH = adv.recommendedHeight
         val advisoryText = when {
@@ -927,8 +938,9 @@ private fun DisplayTabBody(
                         viewModel.setCodec("hevc")
                     }
                 } else if (recW != null && recH != null) {
+                    val targetFpsForSwitch = dc.effectiveRequestedFps().takeIf { it > 0 } ?: curFps
                     SessionKeyChip(stringResource(R.string.cp_advisory_switch_res, recW, recH)) {
-                        viewModel.setStreamParams(recW, recH, curFps)
+                        viewModel.setStreamParams(recW, recH, targetFpsForSwitch)
                     }
                 }
             }
@@ -1116,7 +1128,13 @@ private fun DisplayTabBody(
         }
     }
 
-    if (presetSelection.common.isNotEmpty()) {
+    val targetFpsForResChange = dc?.effectiveRequestedFps()?.takeIf { it > 0 } ?: curFps
+    val adaptiveStreamBadge = if (dc?.hasAdaptiveDownscaledStream() == true) {
+        stringResource(R.string.cp_adaptive_stream_badge, dc.width, dc.height)
+    } else {
+        null
+    }
+    if (presetSelection.common.isNotEmpty() || adaptiveStreamBadge != null) {
         HorizontalDivider(color = SessionPalette.border, thickness = 1.dp)
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -1124,48 +1142,85 @@ private fun DisplayTabBody(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(stringResource(R.string.cp_resolution), color = SessionPalette.muted, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-            val resSummary = dc?.formattedResolutionLabel()?.takeIf { it.isNotBlank() }
-                ?: if (curW > 0 && curH > 0) "${curW}×${curH}" else ""
-            if (resSummary.isNotEmpty()) {
-                Text(resSummary, color = SessionPalette.accentText, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
-            }
-        }
-        FlowRow(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            presetSelection.common.forEach { preset ->
-                val active = dc?.isPresetActive(preset) ?: (curW == preset.width && curH == preset.height)
-                SessionKeyChip(formatCompactPresetLabel(preset), highlighted = active) {
-                    viewModel.setStreamParams(preset.width, preset.height, curFps)
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val resSummary = dc?.formattedResolutionLabel()?.takeIf { it.isNotBlank() }
+                    ?: if (curW > 0 && curH > 0) "${curW}×${curH}" else ""
+                if (resSummary.isNotEmpty()) {
+                    Text(resSummary, color = SessionPalette.accentText, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
                 }
-            }
-            if (presetSelection.extra.isNotEmpty()) {
-                SessionKeyChip(
-                    label = if (showMoreResolutions) {
-                        stringResource(R.string.common_collapse)
-                    } else {
-                        stringResource(R.string.cp_more_res, presetSelection.extra.size)
-                    },
-                    highlighted = showMoreResolutions || presetSelection.extra.any {
-                        dc?.isPresetActive(it) ?: (it.width == curW && it.height == curH)
-                    },
-                ) {
-                    showMoreResolutions = !showMoreResolutions
+                if (adaptiveStreamBadge != null) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(SessionPalette.warning.copy(alpha = 0.14f))
+                            .border(1.dp, SessionPalette.warning.copy(alpha = 0.45f), RoundedCornerShape(4.dp))
+                            .padding(horizontal = 5.dp, vertical = 1.dp),
+                    ) {
+                        Text(
+                            text = adaptiveStreamBadge,
+                            color = SessionPalette.warning,
+                            fontSize = 10.sp,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    }
                 }
             }
         }
-        if (showMoreResolutions && presetSelection.extra.isNotEmpty()) {
+        if (presetSelection.common.isNotEmpty()) {
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                presetSelection.extra.forEach { preset ->
+                presetSelection.common.forEach { preset ->
                     val active = dc?.isPresetActive(preset) ?: (curW == preset.width && curH == preset.height)
-                    SessionKeyChip(formatCompactPresetLabel(preset), highlighted = active) {
-                        viewModel.setStreamParams(preset.width, preset.height, curFps)
+                    val chipLabel = if (active && adaptiveStreamBadge != null) {
+                        "${formatCompactPresetLabel(preset)} · $adaptiveStreamBadge"
+                    } else {
+                        formatCompactPresetLabel(preset)
+                    }
+                    SessionKeyChip(chipLabel, highlighted = active) {
+                        viewModel.setStreamParams(preset.width, preset.height, targetFpsForResChange)
+                    }
+                }
+                if (presetSelection.extra.isNotEmpty()) {
+                    val activeExtraPreset = presetSelection.extra.firstOrNull {
+                        dc?.isPresetActive(it) ?: (it.width == curW && it.height == curH)
+                    }
+                    val moreLabel = when {
+                        showMoreResolutions -> stringResource(R.string.common_collapse)
+                        activeExtraPreset != null && adaptiveStreamBadge != null ->
+                            "${stringResource(R.string.cp_more_res, presetSelection.extra.size)} · $adaptiveStreamBadge"
+                        else -> stringResource(R.string.cp_more_res, presetSelection.extra.size)
+                    }
+                    SessionKeyChip(
+                        label = moreLabel,
+                        highlighted = showMoreResolutions || activeExtraPreset != null,
+                    ) {
+                        showMoreResolutions = !showMoreResolutions
+                    }
+                }
+            }
+            if (showMoreResolutions && presetSelection.extra.isNotEmpty()) {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    presetSelection.extra.forEach { preset ->
+                        val active = dc?.isPresetActive(preset) ?: (curW == preset.width && curH == preset.height)
+                        val chipLabel = if (active && adaptiveStreamBadge != null) {
+                            "${formatCompactPresetLabel(preset)} · $adaptiveStreamBadge"
+                        } else {
+                            formatCompactPresetLabel(preset)
+                        }
+                        SessionKeyChip(chipLabel, highlighted = active) {
+                            viewModel.setStreamParams(preset.width, preset.height, targetFpsForResChange)
+                        }
                     }
                 }
             }
@@ -1173,26 +1228,57 @@ private fun DisplayTabBody(
     }
 
     HorizontalDivider(color = SessionPalette.border, thickness = 1.dp)
+    val hostMaxFps = dc?.maxFps ?: 0
+    val fpsOptions = remember(curFps, hostMaxFps) {
+        buildFpsMenuOptions(currentFps = curFps, maxFps = hostMaxFps)
+    }
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(stringResource(R.string.cp_fps_limit), color = SessionPalette.muted, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-        Text("${curFps}fps", color = SessionPalette.accentText, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            val fpsSummary = if (dc?.adaptiveReason == "encode_overload_fps" && dc.requestedFps > curFps) {
+                "${curFps}fps (${dc.requestedFps}fps)"
+            } else {
+                "${curFps}fps"
+            }
+            Text(fpsSummary, color = SessionPalette.accentText, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+            if (hostMaxFps > 0) {
+                Text(
+                    text = stringResource(R.string.cp_fps_max_cap_badge, hostMaxFps),
+                    color = SessionPalette.muted,
+                    fontSize = 11.sp,
+                    fontFamily = FontFamily.Monospace,
+                )
+            }
+        }
     }
-    val maxFpsCap = maxOf(dc?.maxFps ?: 120, curFps, 60)
-    val fpsOptions = listOf(30, 60, 90, 120, 144, 240).filter { it <= maxFpsCap }
     FlowRow(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        fpsOptions.forEach { fps ->
-            SessionKeyChip("${fps}fps", highlighted = curFps == fps) {
-                viewModel.setStreamParams(0, 0, fps)
+        fpsOptions.forEach { opt ->
+            SessionKeyChip(
+                label = "${opt.fps}fps",
+                highlighted = opt.selected,
+                enabled = opt.enabled,
+            ) {
+                viewModel.setStreamParams(0, 0, opt.fps)
             }
         }
+    }
+    if (hostMaxFps > 0 && fpsOptions.any { !it.enabled }) {
+        Text(
+            text = stringResource(R.string.cp_fps_max_cap_hint, hostMaxFps),
+            color = SessionPalette.muted,
+            fontSize = 11.sp,
+        )
     }
 
     HorizontalDivider(color = SessionPalette.border, thickness = 1.dp)

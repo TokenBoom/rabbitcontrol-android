@@ -1,9 +1,11 @@
 package com.rabbitcontrol.android.core.nativebridge
 
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -133,5 +135,91 @@ class AlignedModelsParsingTest {
 
         val hudLegacy = HudSnapshotModel(resolution = "1920x1080")
         assertEquals("1920x1080", hudLegacy.effectiveResolutionLabel)
+    }
+
+    @Test
+    fun parseDisplayConfigHandlesLegacyAndAdaptiveFields() {
+        val legacyJson = JSONObject()
+            .put("width", 1920)
+            .put("height", 1080)
+            .put("fps", 60)
+            .put("native_width", 1920)
+            .put("native_height", 1080)
+            .put("max_fps", 120)
+        val legacyDc = parseDisplayConfig(legacyJson)
+        assertNull(legacyDc.adaptiveReason)
+        assertEquals(0, legacyDc.requestedWidth)
+        assertEquals(0, legacyDc.requestedHeight)
+        assertEquals(0, legacyDc.requestedFps)
+        assertNull(legacyDc.adaptiveNoticeKey())
+        assertFalse(legacyDc.hasAdaptiveDownscaledStream())
+        assertEquals(60, legacyDc.effectiveRequestedFps())
+
+        val fpsOverloadJson = JSONObject()
+            .put("width", 2560)
+            .put("height", 1440)
+            .put("fps", 60)
+            .put("native_width", 2560)
+            .put("native_height", 1440)
+            .put("max_fps", 120)
+            .put("adaptive_reason", "encode_overload_fps")
+            .put("requested_width", 2560)
+            .put("requested_height", 1440)
+            .put("requested_fps", 120)
+        val fpsOverloadDc = parseDisplayConfig(fpsOverloadJson)
+        assertEquals("encode_overload_fps", fpsOverloadDc.adaptiveReason)
+        assertEquals(120, fpsOverloadDc.requestedFps)
+        assertEquals(120, fpsOverloadDc.effectiveRequestedFps())
+        assertEquals("encode_overload_fps|60|2560|1440", fpsOverloadDc.adaptiveNoticeKey())
+        assertFalse(fpsOverloadDc.hasAdaptiveDownscaledStream())
+
+        val resOverloadJson = JSONObject()
+            .put("width", 1920)
+            .put("height", 1080)
+            .put("fps", 60)
+            .put("native_width", 2560)
+            .put("native_height", 1440)
+            .put("max_fps", 120)
+            .put("adaptive_reason", "encode_overload_res")
+            .put("requested_width", 2560)
+            .put("requested_height", 1440)
+            .put("requested_fps", 60)
+            .put(
+                "presets",
+                JSONArray()
+                    .put(JSONObject().put("width", 2560).put("height", 1440).put("label", "2560 × 1440").put("is_native", true).put("is_hidpi", false))
+                    .put(JSONObject().put("width", 1920).put("height", 1080).put("label", "1920 × 1080").put("is_native", false).put("is_hidpi", false)),
+            )
+        val resOverloadDc = parseDisplayConfig(resOverloadJson)
+        assertTrue(resOverloadDc.hasAdaptiveDownscaledStream())
+        assertEquals(2560, resOverloadDc.activeLogicalWidth())
+        assertEquals(1440, resOverloadDc.activeLogicalHeight())
+        assertTrue(resOverloadDc.isPresetActive(resOverloadDc.presets[0]))
+        assertFalse(resOverloadDc.isPresetActive(resOverloadDc.presets[1]))
+        assertEquals("2560×1440", resOverloadDc.formattedResolutionLabel())
+    }
+
+    @Test
+    fun buildFpsMenuOptionsRespectsDisplayCapAndNonStandardRefreshRates() {
+        val uncapped = buildFpsMenuOptions(currentFps = 60, maxFps = 0)
+        assertEquals(listOf(30, 60, 90, 120, 144, 240), uncapped.map { it.fps })
+        assertTrue(uncapped.all { it.enabled })
+        assertEquals(60, uncapped.first { it.selected }.fps)
+
+        val capped60 = buildFpsMenuOptions(currentFps = 60, maxFps = 60)
+        assertEquals(listOf(30, 60), capped60.filter { it.enabled }.map { it.fps })
+        assertEquals(listOf(90, 120, 144, 240), capped60.filterNot { it.enabled }.map { it.fps })
+        assertEquals(60, capped60.first { it.selected }.fps)
+
+        for (nonStandardCap in listOf(75, 110, 200)) {
+            val opts = buildFpsMenuOptions(currentFps = nonStandardCap, maxFps = nonStandardCap)
+            assertTrue("cap=$nonStandardCap must appear in FPS options", opts.any { it.fps == nonStandardCap && it.enabled && it.selected })
+            assertTrue(opts.filter { it.fps > nonStandardCap }.all { !it.enabled })
+            assertTrue(opts.filter { it.fps <= nonStandardCap }.all { it.enabled })
+        }
+
+        // Closest enabled option with smaller tie-breaker (45 is equidistant from 30 and 60 -> 30)
+        val midAdaptive = buildFpsMenuOptions(currentFps = 45, maxFps = 75)
+        assertEquals(30, midAdaptive.first { it.selected }.fps)
     }
 }
