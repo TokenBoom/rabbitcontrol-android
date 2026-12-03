@@ -65,6 +65,7 @@ data class RemoteDevice(
     val allowRemoteAssist: Boolean = false,
     val allowRemoteControl: Boolean = true,
     val wolCapable: Boolean = false,
+    val activeControllerIds: List<String> = emptyList(),
 )
 
 @Immutable

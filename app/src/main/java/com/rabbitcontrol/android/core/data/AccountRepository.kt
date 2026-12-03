@@ -27,9 +27,12 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -78,10 +81,15 @@ class AccountRepository(
     val profile: StateFlow<UserProfile?> = _profile.asStateFlow()
 
     private val _devices = MutableStateFlow<List<RemoteDevice>>(emptyList())
-    val devices: StateFlow<List<RemoteDevice>> = _devices.asStateFlow()
 
     private val _signalStatus = MutableStateFlow(SignalStatusSnapshot())
     val signalStatus: StateFlow<SignalStatusSnapshot> = _signalStatus.asStateFlow()
+
+    private val localControl = MutableStateFlow(LocalControlSession())
+    val devices: StateFlow<List<RemoteDevice>> =
+        combine(_devices, localControl, _signalStatus, _server) { list, local, snap, selected ->
+            list.reconcileBusy(selfDeviceId(selected, snap), local)
+        }.stateIn(scope, SharingStarted.Eagerly, emptyList())
 
     private val _upnpStatus = MutableStateFlow(UpnpStatusModel(enabled = prefsStore.state.value.upnpEnabled))
     val upnpStatus: StateFlow<UpnpStatusModel> = _upnpStatus.asStateFlow()
@@ -100,6 +108,29 @@ class AccountRepository(
         _server.value = loadActiveServer(loaded)
         _savedAccountEmails.value = loadSavedEmails(loaded)
         startSignalPoller()
+        startDevicePresenceWatcher()
+    }
+
+    fun onLocalSessionChanged(targetId: String, active: Boolean) {
+        localControl.value = LocalControlSession(targetId, active)
+    }
+
+    private fun selfDeviceId(selected: ServerConfigModel?, snap: SignalStatusSnapshot): String? =
+        snap.deviceId?.takeIf { it.isNotBlank() }
+            ?: selected?.let { prefs.getString(deviceIdKey(it), null) }
+
+    private fun startDevicePresenceWatcher() {
+        scope.launch {
+            watchDevicePresence(
+                combine(appInForeground, _profile, _devices, localControl) { foreground, prof, list, local ->
+                    PresenceWatchState(
+                        enabled = foreground && prof?.needsPassword == false,
+                        anyBusy = list.any { it.busy },
+                        local = local,
+                    )
+                },
+            ) { refreshDevices() }
+        }
     }
 
     fun onAppForegroundChanged(inForeground: Boolean) {
@@ -737,9 +768,7 @@ class AccountRepository(
         val raw = authenticated {
             request("devices", selected, "access" to it.getString("access_token"))
         }.getJSONArray("devices")
-        android.util.Log.i("RC_DIAG", "refreshDevices got ${raw.length()} items")
-        val selfId = _signalStatus.value.deviceId?.takeIf { it.isNotBlank() }
-            ?: prefs.getString(deviceIdKey(selected), null)
+        val selfId = selfDeviceId(selected, _signalStatus.value)
         val list = List(raw.length()) { index ->
             val item = raw.getJSONObject(index)
             val id = item.getString("device_id")
@@ -761,8 +790,13 @@ class AccountRepository(
                 allowRemoteAssist = item.optBoolean("allow_remote_assist"),
                 allowRemoteControl = allowControl,
                 wolCapable = item.optBoolean("wol_capable", false),
+                activeControllerIds = parseActiveControllerIds(item),
             )
         }.filter { it.id != selfId }
+        android.util.Log.i(
+            "RC_DIAG",
+            "refreshDevices got ${raw.length()} items inSession=${list.filter { it.busy }.map { "${it.id}<-${it.activeControllerIds}" }}",
+        )
         _devices.value = list
         list
     }
