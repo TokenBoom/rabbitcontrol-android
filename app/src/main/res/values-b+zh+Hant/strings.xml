@@ -705,6 +705,13 @@
     <string name="cp_request_now">立即請求</string>
     <string name="cp_resolution">解析度</string>
     <string name="cp_more_res">更多 (%1$d)</string>
+    <string name="session_connection_details">網路與媒體詳情</string>
+    <string name="session_local_ip">本機 IP %1$s</string>
+    <string name="session_peer_ip">對端 IP %1$s</string>
+    <string name="session_capture_backend">擷取後端 %1$s</string>
+    <string name="session_hw_encode">硬體編碼</string>
+    <string name="session_sw_encode">軟體編碼</string>
+    <string name="cp_fps_native">%1$d fps · 螢幕原生</string>
     <string name="cp_fps_limit">幀率上限</string>
     <string name="cp_bitrate">目標頻寬</string>
     <string name="cp_right_slots">右側 3 個自訂按鈕（點擊更換）</string>
@@ -888,7 +895,6 @@
     <string name="cp_adaptive_overload_res_from_to">被控端編碼算力吃緊，串流解析度已自適應調整：%1$d×%2$d → %3$d×%4$d</string>
     <string name="cp_adaptive_overload_res_to">被控端編碼算力吃緊，串流解析度已自適應調整至 %1$d×%2$d</string>
     <string name="cp_adaptive_stream_badge">串流 %1$d×%2$d</string>
-    <string name="cp_fps_max_cap_badge">上限 %1$dHz</string>
     <string name="cp_fps_max_cap_hint">受被控端顯示器上限 %1$dHz 限制，更高幀率已停用</string>
 
     <string name="cp_displays">顯示器</string>

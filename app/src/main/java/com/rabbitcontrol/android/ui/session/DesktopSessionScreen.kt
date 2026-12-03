@@ -2,6 +2,7 @@ package com.rabbitcontrol.android.ui.session
 
 import android.content.res.Configuration
 import android.view.HapticFeedbackConstants
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -47,6 +48,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.SignalCellularAlt
+import androidx.compose.material.icons.rounded.SignalCellularAlt1Bar
+import androidx.compose.material.icons.rounded.SignalCellularAlt2Bar
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.Mouse
@@ -60,6 +64,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
@@ -112,8 +117,10 @@ import com.rabbitcontrol.android.core.data.TouchInputMode
 import com.rabbitcontrol.android.core.input.ImeInputBridge
 import com.rabbitcontrol.android.core.input.PrecisionTouchLayer
 import com.rabbitcontrol.android.core.input.ScancodeMapper
+import com.rabbitcontrol.android.core.nativebridge.DisplayConfigModel
 import com.rabbitcontrol.android.core.nativebridge.HudSnapshotModel
 import com.rabbitcontrol.android.core.nativebridge.MediaDiagnosticsModel
+import com.rabbitcontrol.android.core.nativebridge.NegotiatedStreamInfo
 import com.rabbitcontrol.android.core.nativebridge.formatVideoCodecLabel
 import com.rabbitcontrol.android.core.session.SessionStatus
 import com.rabbitcontrol.android.core.video.NativeVideoStageView
@@ -227,6 +234,17 @@ fun DesktopSessionScreen(
     var passwordInput by remember { mutableStateOf("") }
     var dragLocked by remember { mutableStateOf(false) }
     var disconnectConfirm by remember { mutableStateOf(false) }
+    val leaveSession = {
+        viewModel.disconnect(false)
+        onExitSession()
+    }
+    BackHandler(enabled = !disconnectConfirm) {
+        when {
+            drawerOpen -> viewModel.setDrawerOpen(false)
+            state.status is SessionStatus.Streaming -> disconnectConfirm = true
+            else -> leaveSession()
+        }
+    }
     var initialControlTab by remember { mutableStateOf(ControlPanelTab.Controls) }
     var editingSlotTarget by remember { mutableStateOf<EditingSlotTarget?>(null) }
     var showGestureGuideOverride by remember { mutableStateOf(false) }
@@ -367,7 +385,8 @@ fun DesktopSessionScreen(
                         LiveMiniHudBadge(
                             hudFlow = viewModel.hud,
                             mediaFlow = viewModel.media,
-                            displayCodec = state.displayConfig?.codec,
+                            displayConfig = state.displayConfig,
+                            negotiated = state.negotiated,
                             preferHardware = prefs.preferHardwareDecode,
                             onClick = { openControlPanel(ControlPanelTab.Display) },
                             modifier = Modifier.align(Alignment.TopEnd).padding(10.dp),
@@ -617,7 +636,8 @@ fun DesktopSessionScreen(
                         LiveMiniHudBadge(
                             hudFlow = viewModel.hud,
                             mediaFlow = viewModel.media,
-                            displayCodec = state.displayConfig?.codec,
+                            displayConfig = state.displayConfig,
+                            negotiated = state.negotiated,
                             preferHardware = prefs.preferHardwareDecode,
                             onClick = { openControlPanel(ControlPanelTab.Display) },
                             modifier = Modifier.align(Alignment.TopEnd).padding(10.dp),
@@ -691,7 +711,8 @@ fun DesktopSessionScreen(
                     LiveMiniHudBadge(
                         hudFlow = viewModel.hud,
                         mediaFlow = viewModel.media,
-                        displayCodec = state.displayConfig?.codec,
+                        displayConfig = state.displayConfig,
+                        negotiated = state.negotiated,
                         preferHardware = prefs.preferHardwareDecode,
                         onClick = { openControlPanel(ControlPanelTab.Display) },
                         modifier = Modifier.align(Alignment.TopEnd).systemBarsPadding().padding(14.dp),
@@ -972,7 +993,7 @@ fun DesktopSessionScreen(
                                 }
                             }
                             Spacer(modifier = Modifier.height(6.dp))
-                            TextButton(onClick = onExitSession) { Text(stringResource(R.string.common_back), color = SessionPalette.muted) }
+                            TextButton(onClick = leaveSession) { Text(stringResource(R.string.common_back), color = SessionPalette.muted) }
                         }
                     }
                 }
@@ -1366,57 +1387,105 @@ private fun ZoomBadge(
 private fun LiveMiniHudBadge(
     hudFlow: StateFlow<HudSnapshotModel>,
     mediaFlow: StateFlow<MediaDiagnosticsModel>,
-    displayCodec: String?,
+    displayConfig: DisplayConfigModel?,
+    negotiated: NegotiatedStreamInfo?,
     preferHardware: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val hud by hudFlow.collectAsStateWithLifecycle()
     val media by mediaFlow.collectAsStateWithLifecycle()
-    val codecLabel = formatVideoCodecLabel(media.streamCodec.ifBlank { displayCodec }, media.codecName)
+    var showDetails by remember { mutableStateOf(false) }
+    val codec = formatVideoCodecLabel(media.streamCodec.ifBlank { displayConfig?.codec }, media.codecName)
     val decoderActive = media.codecName.isNotBlank() || media.decodedFrames > 0L || media.renderedFrames > 0L
-    val useHwLabel = if (decoderActive) media.hardware else preferHardware
-    val decodeLabel = stringResource(if (useHwLabel) R.string.cp_hw_decode else R.string.cp_sw_decode)
-    val codecAndDecode = if (codecLabel != null) "$codecLabel $decodeLabel" else decodeLabel
-    MiniHudBadge(
-        fps = hud.fps,
-        res = hud.effectiveResolutionLabel,
-        codecSummary = codecAndDecode,
-        rtt = hud.rttMs,
-        transport = hud.transport,
-        onClick = onClick,
-        modifier = modifier,
-    )
+    val decoderHardware = if (decoderActive) media.hardware else preferHardware
+    val decoder = stringResource(if (decoderHardware) R.string.cp_hw_decode else R.string.cp_sw_decode)
+    val codecAndDecode = listOfNotNull(codec, decoder).joinToString(" ")
+    val transport = negotiated?.transport?.takeIf { it.isNotBlank() } ?: hud.transport
+    val resolution = hud.effectiveResolutionLabel
+    val hidpi = " HiDPI (" in resolution && resolution.endsWith(")")
+    val displayResolution = if (hidpi) resolution.substringBefore(" (") else resolution
+    val resolutionSummary = listOf(displayResolution, "${hud.fps.roundToInt()} fps")
+        .filter { it.isNotBlank() }
+        .joinToString(" · ")
+    val rtt = hud.rttMs?.takeIf { it.isFinite() && it >= 0 }
+    val signalColor = when {
+        rtt == null -> SessionPalette.muted
+        rtt >= 150 || hud.lossPct >= 5 -> SessionPalette.dangerText
+        rtt >= 60 || hud.lossPct >= 1 -> SessionPalette.warning
+        else -> SessionPalette.success
+    }
+    val signalIcon = when (signalColor) {
+        SessionPalette.dangerText -> Icons.Rounded.SignalCellularAlt1Bar
+        SessionPalette.warning -> Icons.Rounded.SignalCellularAlt2Bar
+        else -> Icons.Rounded.SignalCellularAlt
+    }
+    val shape = RoundedCornerShape(14.dp)
+    Row(
+        modifier = modifier
+            .clip(shape)
+            .background(SessionPalette.chromeElevated.copy(alpha = 0.82f))
+            .border(1.dp, SessionPalette.borderSubtle, shape),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(
+            modifier = Modifier
+                .clickable(onClick = onClick)
+                .padding(start = 10.dp, top = 5.dp, bottom = 5.dp),
+        ) {
+            HudLine(resolutionSummary)
+            if (hidpi) HudLine(resolution.substringAfter(" (").removeSuffix(")"))
+            HudLine(codecAndDecode)
+        }
+        Box {
+            Row(
+                modifier = Modifier
+                    .clickable(
+                        onClickLabel = stringResource(R.string.session_connection_details),
+                        onClick = { showDetails = true },
+                    )
+                    .padding(horizontal = 8.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    imageVector = signalIcon,
+                    contentDescription = stringResource(R.string.session_connection_details),
+                    tint = signalColor,
+                    modifier = Modifier.size(16.dp),
+                )
+                HudLine(rtt?.let { "${it.roundToInt()} ms" } ?: "—")
+            }
+            DropdownMenu(expanded = showDetails, onDismissRequest = { showDetails = false }) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(stringResource(R.string.session_connection_details), fontWeight = FontWeight.SemiBold)
+                    Text(transport)
+                    negotiated?.localIp?.let { Text(stringResource(R.string.session_local_ip, it)) }
+                    negotiated?.remoteIp?.let { Text(stringResource(R.string.session_peer_ip, it)) }
+                    displayConfig?.captureBackend?.let { Text(stringResource(R.string.session_capture_backend, it)) }
+                    displayConfig?.encoderHardware?.let { hardware ->
+                        Text(stringResource(if (hardware) R.string.session_hw_encode else R.string.session_sw_encode))
+                    }
+                    if (decoderActive) Text(codecAndDecode) else codec?.let { Text(it) }
+                }
+            }
+        }
+    }
 }
 
 @Composable
-private fun MiniHudBadge(
-    fps: Double,
-    res: String,
-    codecSummary: String,
-    rtt: Double?,
-    transport: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val rttStr = rtt?.let { "${it.roundToInt()}ms" } ?: "-"
-    Row(
-        modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
-            .background(SessionPalette.chromeElevated.copy(alpha = 0.82f))
-            .border(1.dp, SessionPalette.borderSubtle, RoundedCornerShape(14.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 5.dp),
-    ) {
-        Text(
-            text = "${fps.roundToInt()} fps · $res · $codecSummary · $rttStr · $transport",
-            color = SessionPalette.text,
-            fontFamily = FontFamily.Monospace,
-            fontSize = 11.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-    }
+private fun HudLine(text: String) {
+    Text(
+        text = text,
+        color = SessionPalette.text,
+        fontFamily = FontFamily.Monospace,
+        fontSize = 11.sp,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+    )
 }
 
 @Composable

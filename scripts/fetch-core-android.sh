@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 从 TokenBoom/rabbitcontrol-core GitHub Release 拉取最新预编译 Android 原生内核（librabbitcontrol_android-arm64-v8a.so），
+# 从 TokenBoom/rabbitcontrol-core GitHub Release 拉取预编译 Android 原生内核（librabbitcontrol_android-arm64-v8a.so），
 # 校验 ECDSA P-256 清单签名、abiVersion、SHA-256 与 16 KB ELF 页对齐后落盘至 vendor/jniLibs/（不再本地编译 Rust 源码）。
 #
 # 用法:
@@ -11,11 +11,11 @@
 #
 # 环境变量:
 #   RC_CORE_REPO             目标 GitHub 仓库（默认 TokenBoom/rabbitcontrol-core）
-#   RC_CORE_TAG              Release 标签（默认 latest，自动取最新正式 Release；也可传如 v0.2.38）
+#   RC_CORE_TAG              Release 标签（默认 v0.2.40；可用 latest 拉取最新正式 Release）
 #   GH_TOKEN / GITHUB_TOKEN  可选令牌（公开仓库无需配置，CI 中传入可避免限流）
 #   RC_EXPECTED_ABI_VERSION  期望匹配的 CORE_ABI_VERSION（默认 2）
 #   RC_LOCAL_ANDROID_SO      本地预编译 .so 路径（设置后跳过远端下载，方便 Rust 与 Kotlin 联合调试）
-#   RC_LOCAL_CORE_VERSION    配合 RC_LOCAL_ANDROID_SO 使用的本地 coreVersion（默认 0.2.38-local）
+#   RC_LOCAL_CORE_VERSION    配合 RC_LOCAL_ANDROID_SO 使用的本地 coreVersion（默认随预编译版本）
 #   RC_LOCAL_CORE_GIT_SHA    配合 RC_LOCAL_ANDROID_SO 使用的本地 coreGitSha（默认 local）
 set -euo pipefail
 
@@ -46,7 +46,8 @@ PUBLIC_KEY_PEM="$ANDROID_REPO/app/core-signing-public.pem"
 ABI="arm64-v8a"
 EXPECTED_ABI_VERSION="${RC_EXPECTED_ABI_VERSION:-2}"
 CORE_REPO="${RC_CORE_REPO:-TokenBoom/rabbitcontrol-core}"
-CORE_TAG="${RC_CORE_TAG:-latest}"
+BUNDLED_CORE_TAG="v0.2.40"
+CORE_TAG="${RC_CORE_TAG:-$BUNDLED_CORE_TAG}"
 LOCAL_SO_OVERRIDE="${RC_LOCAL_ANDROID_SO:-}"
 
 verify_so_elf_alignment() {
@@ -105,7 +106,7 @@ if [[ -n "$LOCAL_SO_OVERRIDE" ]]; then
     mv -f "$TMP_SO" "$DEST_SO"
     rm -f "$DEST_SIG"
 
-    LOCAL_CORE_VERSION="${RC_LOCAL_CORE_VERSION:-${RC_CORE_VERSION:-0.2.38-local}}"
+    LOCAL_CORE_VERSION="${RC_LOCAL_CORE_VERSION:-${RC_CORE_VERSION:-${BUNDLED_CORE_TAG#v}-local}}"
     LOCAL_CORE_GIT_SHA="${RC_LOCAL_CORE_GIT_SHA:-${RC_CORE_GIT_SHA:-local}}"
     LOCAL_SHA="$(python3 - "$DEST_SO" "$DEST_MANIFEST" "$LOCAL_CORE_VERSION" "$LOCAL_CORE_GIT_SHA" "$EXPECTED_ABI_VERSION" "$ABI" <<'PY'
 import datetime
