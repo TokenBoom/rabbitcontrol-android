@@ -56,7 +56,6 @@ import androidx.compose.material.icons.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Monitor
 import androidx.compose.material.icons.rounded.Mouse
 import androidx.compose.material.icons.rounded.PowerSettingsNew
@@ -73,8 +72,6 @@ import androidx.compose.material.icons.rounded.ViewAgenda
 import androidx.compose.material.icons.rounded.ViewSidebar
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -1235,7 +1232,6 @@ private fun DisplayTabBody(
     val fpsOptions = remember(curFps, hostMaxFps) {
         buildFpsMenuOptions(currentFps = curFps, maxFps = hostMaxFps)
     }
-    var fpsMenuOpen by remember { mutableStateOf(false) }
     val fpsSummary = if (dc?.adaptiveReason == "encode_overload_fps" && dc.requestedFps > curFps) {
         "${curFps} fps (${dc.requestedFps} fps)"
     } else {
@@ -1247,31 +1243,33 @@ private fun DisplayTabBody(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(stringResource(R.string.cp_fps_limit), color = SessionPalette.muted, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-        Box {
-            TextButton(onClick = { fpsMenuOpen = true }) {
-                Text(fpsSummary, color = SessionPalette.accentText, fontFamily = FontFamily.Monospace)
-                Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = null, tint = SessionPalette.accentText)
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(fpsSummary, color = SessionPalette.accentText, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+            if (hostMaxFps > 0) {
+                Text(
+                    text = stringResource(R.string.cp_fps_native, hostMaxFps),
+                    color = SessionPalette.muted,
+                    fontSize = 11.sp,
+                    fontFamily = FontFamily.Monospace,
+                )
             }
-            DropdownMenu(expanded = fpsMenuOpen, onDismissRequest = { fpsMenuOpen = false }) {
-                fpsOptions.forEach { option ->
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                text = if (option.fps == hostMaxFps) {
-                                    stringResource(R.string.cp_fps_native, option.fps)
-                                } else {
-                                    "${option.fps} fps"
-                                },
-                                fontWeight = if (option.selected) FontWeight.Bold else FontWeight.Normal,
-                            )
-                        },
-                        enabled = option.enabled,
-                        onClick = {
-                            fpsMenuOpen = false
-                            viewModel.setStreamParams(0, 0, option.fps)
-                        },
-                    )
-                }
+        }
+    }
+    FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        fpsOptions.forEach { option ->
+            SessionKeyChip(
+                label = "${option.fps}fps",
+                highlighted = option.selected,
+                enabled = option.enabled,
+            ) {
+                viewModel.setStreamParams(0, 0, option.fps)
             }
         }
     }
