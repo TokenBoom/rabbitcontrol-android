@@ -48,9 +48,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.SignalCellularAlt
-import androidx.compose.material.icons.rounded.SignalCellularAlt1Bar
-import androidx.compose.material.icons.rounded.SignalCellularAlt2Bar
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.Mouse
@@ -1401,24 +1398,16 @@ private fun LiveMiniHudBadge(
     val decoderHardware = if (decoderActive) media.hardware else preferHardware
     val decoder = stringResource(if (decoderHardware) R.string.cp_hw_decode else R.string.cp_sw_decode)
     val codecAndDecode = listOfNotNull(codec, decoder).joinToString(" ")
-    val transport = negotiated?.transport?.takeIf { it.isNotBlank() } ?: hud.transport
+    val transport = hud.transport.ifBlank { negotiated?.transport.orEmpty() }
     val resolution = hud.effectiveResolutionLabel
-    val hidpi = " HiDPI (" in resolution && resolution.endsWith(")")
-    val displayResolution = if (hidpi) resolution.substringBefore(" (") else resolution
-    val resolutionSummary = listOf(displayResolution, "${hud.fps.roundToInt()} fps")
-        .filter { it.isNotBlank() }
-        .joinToString(" · ")
+    val compactResolution = resolution.substringBefore(" (")
     val rtt = hud.rttMs?.takeIf { it.isFinite() && it >= 0 }
+    val latency = rtt?.let { "${it.roundToInt()}ms" } ?: "-"
     val signalColor = when {
         rtt == null -> SessionPalette.muted
         rtt >= 150 || hud.lossPct >= 5 -> SessionPalette.dangerText
         rtt >= 60 || hud.lossPct >= 1 -> SessionPalette.warning
         else -> SessionPalette.success
-    }
-    val signalIcon = when (signalColor) {
-        SessionPalette.dangerText -> Icons.Rounded.SignalCellularAlt1Bar
-        SessionPalette.warning -> Icons.Rounded.SignalCellularAlt2Bar
-        else -> Icons.Rounded.SignalCellularAlt
     }
     val shape = RoundedCornerShape(14.dp)
     Row(
@@ -1428,14 +1417,18 @@ private fun LiveMiniHudBadge(
             .border(1.dp, SessionPalette.borderSubtle, shape),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(
+        Row(
             modifier = Modifier
+                .weight(1f, fill = false)
                 .clickable(onClick = onClick)
                 .padding(start = 10.dp, top = 5.dp, bottom = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            HudLine(resolutionSummary)
-            if (hidpi) HudLine(resolution.substringAfter(" (").removeSuffix(")"))
-            HudLine(codecAndDecode)
+            HudLine("${hud.fps.roundToInt()} fps")
+            if (compactResolution.isNotBlank()) {
+                HudLine(" · $compactResolution", modifier = Modifier.weight(1f, fill = false))
+            }
+            HudLine(" · $codecAndDecode")
         }
         Box {
             Row(
@@ -1444,17 +1437,13 @@ private fun LiveMiniHudBadge(
                         onClickLabel = stringResource(R.string.session_connection_details),
                         onClick = { showDetails = true },
                     )
-                    .padding(horizontal = 8.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    .padding(end = 10.dp, top = 5.dp, bottom = 5.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(
-                    imageVector = signalIcon,
-                    contentDescription = stringResource(R.string.session_connection_details),
-                    tint = signalColor,
-                    modifier = Modifier.size(16.dp),
-                )
-                HudLine(rtt?.let { "${it.roundToInt()} ms" } ?: "—")
+                HudLine(" · $latency")
+                if (transport.isNotBlank()) {
+                    HudLine(" · $transport", color = signalColor)
+                }
             }
             DropdownMenu(expanded = showDetails, onDismissRequest = { showDetails = false }) {
                 Column(
@@ -1463,6 +1452,7 @@ private fun LiveMiniHudBadge(
                 ) {
                     Text(stringResource(R.string.session_connection_details), fontWeight = FontWeight.SemiBold)
                     Text(transport)
+                    if (resolution != compactResolution) Text(resolution)
                     negotiated?.localIp?.let { Text(stringResource(R.string.session_local_ip, it)) }
                     negotiated?.remoteIp?.let { Text(stringResource(R.string.session_peer_ip, it)) }
                     displayConfig?.captureBackend?.let { Text(stringResource(R.string.session_capture_backend, it)) }
@@ -1477,10 +1467,15 @@ private fun LiveMiniHudBadge(
 }
 
 @Composable
-private fun HudLine(text: String) {
+private fun HudLine(
+    text: String,
+    modifier: Modifier = Modifier,
+    color: Color = SessionPalette.text,
+) {
     Text(
         text = text,
-        color = SessionPalette.text,
+        modifier = modifier,
+        color = color,
         fontFamily = FontFamily.Monospace,
         fontSize = 11.sp,
         maxLines = 1,
