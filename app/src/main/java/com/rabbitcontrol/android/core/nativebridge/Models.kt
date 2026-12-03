@@ -65,6 +65,7 @@ data class RemoteDevice(
     val allowRemoteAssist: Boolean = false,
     val allowRemoteControl: Boolean = true,
     val wolCapable: Boolean = false,
+    val activeControllerIds: List<String> = emptyList(),
 )
 
 @Immutable
@@ -95,7 +96,7 @@ data class DisplayPresetModel(
 @Immutable
 data class HudSnapshotModel(
     val elapsed: String = "00:00:00",
-    val transport: String = "UDP LAN",
+    val transport: String = "",
     val fps: Double = 0.0,
     val bitrateKbps: Double = 0.0,
     val rttMs: Double? = null,

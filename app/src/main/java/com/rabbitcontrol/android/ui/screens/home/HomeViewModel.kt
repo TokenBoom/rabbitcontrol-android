@@ -28,13 +28,16 @@ import com.rabbitcontrol.android.core.nativebridge.UserProfile
 import com.rabbitcontrol.android.core.session.ActiveSessionState
 import com.rabbitcontrol.android.core.session.SessionManager
 import com.rabbitcontrol.android.core.session.SessionStatus
+import com.rabbitcontrol.android.core.session.holdsRemoteSession
 import com.rabbitcontrol.android.session.Core
 import com.rabbitcontrol.android.ui.components.RcErrorHub
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -128,6 +131,12 @@ class HomeViewModel(
                     _deviceError.value = null
                 }
             }
+        }
+        viewModelScope.launch {
+            sessionManager.state
+                .map { it.targetId to it.status.holdsRemoteSession() }
+                .distinctUntilChanged()
+                .collect { (targetId, active) -> accountRepo.onLocalSessionChanged(targetId, active) }
         }
         viewModelScope.launch {
             accountRepo.devices.drop(1).collect { list ->

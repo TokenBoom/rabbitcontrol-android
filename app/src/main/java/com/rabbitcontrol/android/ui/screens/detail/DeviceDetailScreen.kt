@@ -89,6 +89,7 @@ import com.rabbitcontrol.android.core.data.DeviceToolKind
 import com.rabbitcontrol.android.core.data.rememberWallpaperImage
 import com.rabbitcontrol.android.core.nativebridge.RemoteDevice
 import com.rabbitcontrol.android.core.session.SessionStatus
+import com.rabbitcontrol.android.core.session.isDeviceActivelyConnected
 import com.rabbitcontrol.android.ui.components.RabbitAdaptiveSheet
 import com.rabbitcontrol.android.ui.components.RabbitCard
 import com.rabbitcontrol.android.ui.components.RabbitDialog
@@ -142,7 +143,7 @@ fun DeviceDetailScreen(
     val wallpaperBitmap = rememberWallpaperImage(viewModel.wallpaperCache, liveDevice.id, wallpaperVersion, 960)
     val isCurrentStreaming = activeSession.targetId == liveDevice.id && activeSession.status is SessionStatus.Streaming
     val isCurrentToolsOnly = isCurrentStreaming && (activeSession.toolsOnly || activeSession.mediaPaused)
-    val isCurrentConnected = activeSession.targetId == liveDevice.id && activeSession.negotiated != null && !isCurrentToolsOnly
+    val isCurrentConnected = activeSession.isDeviceActivelyConnected(liveDevice.id)
     val isFav = liveDevice.id in favorites
 
     var sheetMode by remember(liveDevice.id) { mutableStateOf<DetailSheetMode?>(null) }

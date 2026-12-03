@@ -85,6 +85,18 @@ sealed interface SessionStatus {
     ) : SessionStatus
 }
 
+internal fun SessionStatus.holdsRemoteSession(): Boolean =
+    this is SessionStatus.Streaming ||
+        this is SessionStatus.Switching ||
+        this is SessionStatus.Reconnecting
+
+internal fun SessionStatus.shouldDisconnectOnBack(): Boolean =
+    this is SessionStatus.Connecting ||
+        this is SessionStatus.Switching ||
+        this is SessionStatus.Reconnecting ||
+        this is SessionStatus.Error ||
+        this is SessionStatus.Ended
+
 @Immutable
 data class ActiveSessionState(
     val targetId: String = "",
@@ -113,6 +125,63 @@ data class ActiveSessionState(
     val remoteUpdateProgress: RemoteUpdateProgressModel? = null,
     val remoteUpdateCheckInfo: RemoteUpdateCheckInfo? = null,
 )
+
+internal fun ActiveSessionState.isDeviceActivelyConnected(deviceId: String): Boolean =
+    targetId == deviceId &&
+        status is SessionStatus.Streaming &&
+        negotiated != null &&
+        !(toolsOnly || mediaPaused)
+
+internal fun ActiveSessionState.withClearedSession(status: SessionStatus): ActiveSessionState =
+    copy(
+        status = status,
+        negotiated = null,
+        targetBitrateBps = null,
+        appliedAutoBitrateBps = null,
+        displayConfig = if (status is SessionStatus.Ended) {
+            displayConfig?.copy(
+                maxFps = 0,
+                adaptiveReason = null,
+                requestedWidth = 0,
+                requestedHeight = 0,
+                requestedFps = 0,
+            )
+        } else {
+            null
+        },
+        firstFrameSeen = false,
+        toolPermissions = ToolPermissionsModel(),
+        mediaPaused = false,
+        toolsOnly = false,
+        displays = emptyList(),
+        activeDisplayId = 0,
+        privacy = PrivacyStateModel(supported = false),
+        hostMute = HostMuteStateModel(supported = false),
+        mouseMode = "smart",
+        terminalLockState = TerminalLockStateModel(),
+        lastTerminalUnlockResult = null,
+        remoteHostVersion = null,
+        remoteUpdateProgress = null,
+        remoteUpdateCheckInfo = null,
+    )
+
+internal fun formatSessionErrorDetail(uiError: RcUiError?): String? {
+    if (uiError == null) return null
+    val code = uiError.code.trim()
+    val detail = uiError.detail?.trim().orEmpty()
+    if (code.isEmpty() && uiError.status == null && detail.isEmpty()) return null
+    return buildString {
+        if (code.isNotEmpty()) append("code: $code")
+        uiError.status?.let {
+            if (isNotEmpty()) append('\n')
+            append("status: $it")
+        }
+        if (detail.isNotEmpty()) {
+            if (isNotEmpty()) append('\n')
+            append("detail: $detail")
+        }
+    }
+}
 
 sealed interface FileToolEvent {
     data class RemoteDir(val path: String, val entries: List<RemoteFileEntry>, val error: String?) : FileToolEvent
@@ -372,13 +441,17 @@ class SessionManager(
             )
             startPolling(requestId)
         }.onFailure { err ->
-            Log.w("RC_DIAG", "openSession failed: ${err.message}", err)
             scheduleNativeDisconnect(lockRemote = false)
             releaseMulticastLock()
             val uiErr = RcUiErrorCodec.fromThrowable(
                 err,
                 fallbackCode = RcErrorCodes.SESSION_DISCONNECTED,
                 fallbackMessage = AppStrings.get(R.string.session_err_connect_failed, "连接建立失败"),
+            )
+            Log.w(
+                "RC_DIAG",
+                "openSession failed: code=${uiErr.code} msg=${err.message} detail=${uiErr.detail}",
+                err,
             )
             _state.value = _state.value.copy(
                 status = SessionStatus.Error(uiErr.message.ifBlank { uiErr.title }, uiErr),
@@ -911,27 +984,7 @@ class SessionManager(
         _portMapRules.value = emptyList()
         _hud.value = HudSnapshotModel()
         _media.value = MediaDiagnosticsModel()
-        _state.value = _state.value.copy(
-            status = status,
-            negotiated = null,
-            targetBitrateBps = null,
-            appliedAutoBitrateBps = null,
-            displayConfig = null,
-            firstFrameSeen = false,
-            toolPermissions = ToolPermissionsModel(),
-            mediaPaused = false,
-            toolsOnly = false,
-            displays = emptyList(),
-            activeDisplayId = 0,
-            privacy = PrivacyStateModel(supported = false),
-            hostMute = HostMuteStateModel(supported = false),
-            mouseMode = "smart",
-            terminalLockState = TerminalLockStateModel(),
-            lastTerminalUnlockResult = null,
-            remoteHostVersion = null,
-            remoteUpdateProgress = null,
-            remoteUpdateCheckInfo = null,
-        )
+        _state.value = _state.value.withClearedSession(status)
     }
 
     private fun startPolling(requestId: Long) {
@@ -1270,7 +1323,10 @@ class SessionManager(
                     } else {
                         NativeErrorLocalizer.localize(rawReason)
                     }
-                Log.i("RC_DIAG", "sessionUpdate ended reason=$reason recoverable=$recoverable code=${uiErr?.code}")
+                Log.i(
+                    "RC_DIAG",
+                    "sessionUpdate ended reason=$reason recoverable=$recoverable code=${uiErr?.code} rawReason=$rawReason detail=${uiErr?.detail}",
+                )
                 cancelSessionJobs()
                 clearSessionState(SessionStatus.Ended(reason, recoverable, uiErr))
                 scheduleNativeDisconnect(lockRemote = false)

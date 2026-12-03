@@ -122,6 +122,7 @@ data class InteractionPrefs(
     val terminalFontSizeSp: Int = 12,
     val hostAuthMode: HostAuthMode = HostAuthMode.TempCode,
     val hostFixedPassword: String = "",
+    val debugLogEnabled: Boolean = false,
 )
 
 class InteractionPrefsStore(context: Context) {
@@ -175,6 +176,7 @@ class InteractionPrefsStore(context: Context) {
             terminalFontSizeSp = prefs.getInt("terminal_font_size_sp", 12).coerceIn(10, 20),
             hostAuthMode = hostAuthMode,
             hostFixedPassword = decryptFixedPassword(prefs.getString("host_fixed_password_enc", null)),
+            debugLogEnabled = prefs.getBoolean("debug_log_enabled", false),
         )
     }
 
@@ -205,6 +207,7 @@ class InteractionPrefsStore(context: Context) {
             .putBoolean("auto_lock_remote_on_disconnect", next.autoLockRemoteOnDisconnect)
             .putInt("terminal_font_size_sp", next.terminalFontSizeSp)
             .putString("host_auth_mode", next.hostAuthMode.wireValue)
+            .putBoolean("debug_log_enabled", next.debugLogEnabled)
         if (next.hostFixedPassword != prevPw) {
             val enc = encryptFixedPassword(next.hostFixedPassword)
             if (enc.isEmpty()) editor.remove("host_fixed_password_enc") else editor.putString("host_fixed_password_enc", enc)
