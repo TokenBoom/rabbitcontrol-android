@@ -11,7 +11,7 @@
 #
 # 环境变量:
 #   RC_CORE_REPO             目标 GitHub 仓库（默认 TokenBoom/rabbitcontrol-core）
-#   RC_CORE_TAG              Release 标签（默认 v0.2.40；可用 latest 拉取最新正式 Release）
+#   RC_CORE_TAG              Release 标签（默认 v0.2.41；可用 latest 拉取最新正式 Release）
 #   GH_TOKEN / GITHUB_TOKEN  可选令牌（公开仓库无需配置，CI 中传入可避免限流）
 #   RC_EXPECTED_ABI_VERSION  期望匹配的 CORE_ABI_VERSION（默认 2）
 #   RC_LOCAL_ANDROID_SO      本地预编译 .so 路径（设置后跳过远端下载，方便 Rust 与 Kotlin 联合调试）
@@ -46,7 +46,7 @@ PUBLIC_KEY_PEM="$ANDROID_REPO/app/core-signing-public.pem"
 ABI="arm64-v8a"
 EXPECTED_ABI_VERSION="${RC_EXPECTED_ABI_VERSION:-2}"
 CORE_REPO="${RC_CORE_REPO:-TokenBoom/rabbitcontrol-core}"
-BUNDLED_CORE_TAG="v0.2.40"
+BUNDLED_CORE_TAG="v0.2.41"
 CORE_TAG="${RC_CORE_TAG:-$BUNDLED_CORE_TAG}"
 LOCAL_SO_OVERRIDE="${RC_LOCAL_ANDROID_SO:-}"
 
