@@ -40,15 +40,21 @@ internal object NetworkRouteMonitor {
 
     private var debounceJob: Job? = null
 
+    @Volatile
+    private var appContext: Context? = null
+
     fun start(context: Context) {
         if (!registered.compareAndSet(false, true)) return
-        val cm = context.applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        val appContext = context.applicationContext
+        this.appContext = appContext
+        val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
             ?: return
         runCatching {
             cm.registerDefaultNetworkCallback(
                 object : ConnectivityManager.NetworkCallback() {
                     override fun onAvailable(network: Network) {
                         val handle = network.networkHandle
+                        NsdLanDiscovery.onNetworkChanged(appContext, "network_available", network)
                         if (!initialized) {
                             initialized = true
                             lastNetworkHandle = handle
@@ -67,6 +73,7 @@ internal object NetworkRouteMonitor {
                     override fun onLost(network: Network) {
                         if (lastNetworkHandle == network.networkHandle) {
                             hadLoss = true
+                            NsdLanDiscovery.onNetworkLost(appContext)
                         }
                     }
 
@@ -80,6 +87,7 @@ internal object NetworkRouteMonitor {
                         val prev = lastLinkSignature
                         lastLinkSignature = signature
                         if (prev != null && prev != signature) {
+                            NsdLanDiscovery.onNetworkChanged(appContext, "link_properties_changed", network)
                             scheduleNotify("link_properties_changed")
                         }
                     }

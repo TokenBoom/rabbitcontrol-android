@@ -8,6 +8,7 @@ import android.util.Log
 import com.rabbitcontrol.android.core.data.InteractionPrefsStore
 import com.rabbitcontrol.android.core.data.ProxyConfigStore
 import com.rabbitcontrol.android.core.session.NetworkInterfaceSnapshotMonitor
+import com.rabbitcontrol.android.core.session.NsdLanDiscovery
 import com.rabbitcontrol.android.session.Core
 import java.io.File
 import java.util.concurrent.CountDownLatch
@@ -62,7 +63,8 @@ internal object NativeRuntimeBootstrap {
             val upnpEnabled = InteractionPrefsStore(appContext).state.value.upnpEnabled
             runCatching { Core.setUpnpEnabled(upnpEnabled) }
             NativeLibraryLoader.onRuntimeVerified(rawInfo)
-            Log.i("RC_DIAG", "initRuntime ok: stableKey=${deviceKey.isNotEmpty()}")
+            NsdLanDiscovery.onRuntimeReady(appContext)
+            Log.i("RC_DIAG", "initRuntime ok: stableKey=${deviceKey.isNotEmpty()} coreInfo=$rawInfo")
         } catch (err: Throwable) {
             NativeLibraryLoader.onRuntimeInitFailed(err)
             Log.e("RC_DIAG", "initRuntime FAILED", err)

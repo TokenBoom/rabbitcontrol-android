@@ -66,4 +66,8 @@ internal object Core {
     external fun setHostWallpaperJpeg(data: ByteArray?): Boolean
     external fun setNetworkInterfacesJson(interfacesJson: String): Boolean
     external fun clearNetworkInterfaces()
+    external fun upsertExternalLanPeer(peerJson: String): Boolean
+    external fun removeExternalLanPeer(instanceId: Long)
+    external fun lanPeersJson(): String
+    external fun lookupLanAddrsJson(deviceId: String): String
 }

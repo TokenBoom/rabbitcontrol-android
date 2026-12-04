@@ -386,6 +386,7 @@ class SessionManager(
             )
             previous
         }
+        NsdLanDiscovery.setSessionActive(true)
 
         val req = JSONObject()
             .put("target", targetId)
@@ -454,6 +455,7 @@ class SessionManager(
             )
             startPolling(requestId)
         }.onFailure { err ->
+            NsdLanDiscovery.setSessionActive(false)
             scheduleNativeDisconnect(lockRemote = false)
             releaseMulticastLock()
             val uiErr = RcUiErrorCodec.fromThrowable(
@@ -1030,6 +1032,7 @@ class SessionManager(
     }
 
     private fun clearSessionState(status: SessionStatus = SessionStatus.Idle) {
+        NsdLanDiscovery.setSessionActive(false)
         clipboardBridge.stop()
         lastAutoBitrateSentBps = 0
         lastAdaptiveNoticeKey = null

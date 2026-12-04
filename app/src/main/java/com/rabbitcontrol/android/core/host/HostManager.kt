@@ -18,6 +18,7 @@ import com.rabbitcontrol.android.core.error.RcUiErrorCodec
 import com.rabbitcontrol.android.core.i18n.AppStrings
 import com.rabbitcontrol.android.core.i18n.NativeErrorLocalizer
 import com.rabbitcontrol.android.core.nativebridge.NativeRuntimeBootstrap
+import com.rabbitcontrol.android.core.session.NsdLanDiscovery
 import com.rabbitcontrol.android.session.Core
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -166,12 +167,14 @@ class HostManager(
                     lastUiError = null,
                 )
                 Log.i("RC_DIAG", "startHost ok addr=$listenAddr ownerReady=$ownerReady allowAssist=$allowAssist allowAssistFiles=$allowAssistFiles")
+                NsdLanDiscovery.setHostActive(true)
                 withContext(Dispatchers.Main) {
                     HostForegroundService.start(context, resultCode, data)
                 }
                 startPolling()
             }.onFailure { err ->
                 Log.e("RC_DIAG", "startHost failed", err)
+                NsdLanDiscovery.setHostActive(false)
                 val uiErr = RcUiErrorCodec.fromThrowable(
                     err,
                     fallbackCode = RcErrorCodes.SESSION_HOST_NOT_READY,
@@ -240,6 +243,7 @@ class HostManager(
     }
 
     fun stopHost() {
+        NsdLanDiscovery.setHostActive(false)
         accountRepo.setBackgroundKeepAlive(false)
         pendingStartEncoderCmd = null
         hostWallpaperCached = false

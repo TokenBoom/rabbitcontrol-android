@@ -13,6 +13,7 @@ import com.rabbitcontrol.android.core.nativebridge.NativeLibraryLoader
 import com.rabbitcontrol.android.core.nativebridge.NativeRuntimeBootstrap
 import com.rabbitcontrol.android.core.session.NetworkInterfaceSnapshotMonitor
 import com.rabbitcontrol.android.core.session.NetworkRouteMonitor
+import com.rabbitcontrol.android.core.session.NsdLanDiscovery
 import com.rabbitcontrol.android.di.dataModule
 import com.rabbitcontrol.android.di.sessionModule
 import com.rabbitcontrol.android.di.viewModelModule
@@ -41,6 +42,7 @@ class RabbitControlApp : Application() {
         registerForegroundTracker()
         runCatching { NetworkInterfaceSnapshotMonitor.start(this) }
         runCatching { NetworkRouteMonitor.start(this) }
+        runCatching { NsdLanDiscovery.start(this) }
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -61,6 +63,7 @@ class RabbitControlApp : Application() {
                             getKoin().getOrNull<AccountRepository>()?.onAppForegroundChanged(true)
                             getKoin().getOrNull<AppLockStore>()?.onAppForegrounded()
                         }
+                        NsdLanDiscovery.onAppForegroundChanged(true)
                     }
                 }
 
@@ -71,6 +74,7 @@ class RabbitControlApp : Application() {
                             getKoin().getOrNull<AccountRepository>()?.onAppForegroundChanged(false)
                             getKoin().getOrNull<AppLockStore>()?.onAppBackgrounded()
                         }
+                        NsdLanDiscovery.onAppForegroundChanged(false)
                     }
                 }
 
