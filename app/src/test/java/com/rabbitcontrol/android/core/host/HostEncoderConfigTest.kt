@@ -26,6 +26,9 @@ class HostEncoderConfigTest {
         assertTrue(first.setQpFloor)
         assertTrue(first.setOperatingRate)
         assertTrue(first.setMaxBFramesZero)
+        assertTrue(first.setColorMetadata)
+        assertFalse(plan.first { it.tierName == "vbr-compat" }.setColorMetadata)
+        assertFalse(plan.first { it.tierName == "minimal-safe" }.setColorMetadata)
     }
 
     @Test
@@ -43,6 +46,7 @@ class HostEncoderConfigTest {
         val first = plan.first()
         assertFalse(first.setLowLatency)
         assertFalse(first.setQpFloor)
+        assertTrue(first.setColorMetadata)
     }
 
     @Test
@@ -58,6 +62,27 @@ class HostEncoderConfigTest {
         assertEquals(listOf("cbr-long-gop", "minimal-safe"), plan.map { it.tierName })
         assertTrue(plan.all { it.iFrameIntervalSec >= 10 })
         assertEquals(30, plan.first().iFrameIntervalSec)
+        assertTrue(plan.first().setColorMetadata)
+        assertFalse(plan.last().setColorMetadata)
+    }
+
+    @Test
+    fun containsCompleteParameterSetsRequiresAllRequiredNals() {
+        val h264SpsOnly = byteArrayOf(0, 0, 0, 1, 0x67, 0x42, 0, 0, 0, 1, 0x65, 0x88.toByte())
+        val h264SpsAndPps = byteArrayOf(0, 0, 0, 1, 0x67, 0x42, 0, 0, 1, 0x68, 0xCE.toByte(), 0, 0, 0, 1, 0x65)
+        assertFalse(containsCompleteParameterSets(h264SpsOnly, hevc = false))
+        assertTrue(containsCompleteParameterSets(h264SpsAndPps, hevc = false))
+
+        // HEVC NAL types: VPS=32 (0x40), SPS=33 (0x42), PPS=34 (0x44), IDR=19 (0x26)
+        val hevcMissingPps = byteArrayOf(0, 0, 0, 1, 0x40, 0x01, 0, 0, 0, 1, 0x42, 0x01, 0, 0, 0, 1, 0x26, 0x01)
+        val hevcComplete = byteArrayOf(
+            0, 0, 0, 1, 0x40, 0x01,
+            0, 0, 1, 0x42, 0x01,
+            0, 0, 0, 1, 0x44, 0x01,
+            0, 0, 0, 1, 0x26, 0x01,
+        )
+        assertFalse(containsCompleteParameterSets(hevcMissingPps, hevc = true))
+        assertTrue(containsCompleteParameterSets(hevcComplete, hevc = true))
     }
 
     @Test

@@ -12,6 +12,19 @@ data class LocalCodecSupport(
     val hasSoftware: Boolean = false,
 )
 
+internal data class ProbedCodecEntry(
+    val codec: String,
+    val name: String,
+    val isEncoder: Boolean,
+    val isAlias: Boolean,
+    val hardware: Boolean,
+    val lowLatency: Boolean,
+    val supports1080p: Boolean,
+    val supports4k: Boolean,
+    val maxWidth: Int,
+    val maxHeight: Int,
+)
+
 internal object HardwareCodecProbe {
     private data class CodecTarget(
         val id: String,
@@ -32,25 +45,9 @@ internal object HardwareCodecProbe {
 
     fun supportedCodecCapabilities(): Map<String, LocalCodecSupport> {
         cachedSupport?.let { return it }
-        val codecs = runCatching {
-            MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.toList()
-        }.getOrDefault(emptyList())
-        val map = LinkedHashMap<String, LocalCodecSupport>()
-        for (target in targets) {
-            val base1080 = MediaFormat.createVideoFormat(target.mime, 1920, 1080)
-            val matched = codecs
-                .filter { !it.isEncoder && !it.isAlias && target.mime in it.supportedTypes }
-                .filter {
-                    runCatching {
-                        it.getCapabilitiesForType(target.mime).isFormatSupported(base1080)
-                    }.getOrDefault(false)
-                }
-            map[target.id] = LocalCodecSupport(
-                hasHardware = matched.any { it.isHardwareAccelerated },
-                hasSoftware = matched.any { !it.isHardwareAccelerated },
-            )
-        }
-        val result = map.toMap()
+        val activeTargets = targets
+        val entries = collectProbedEntries(readRegularCodecs(), activeTargets)
+        val result = computeLocalCodecSupport(entries, activeTargets.map { it.id })
         cachedSupport = result
         return result
     }
@@ -58,108 +55,138 @@ internal object HardwareCodecProbe {
     fun probeAvcDecodersJson(): String = probeDecodersJson()
 
     fun probeDecodersJson(): String {
-        val codecs = runCatching {
-            MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.toList()
-        }.getOrDefault(emptyList())
-
-        val arr = JSONArray()
-        for (target in targets) {
-            val base1080 = MediaFormat.createVideoFormat(target.mime, 1920, 1080)
-            val matched = codecs
-                .filter { !it.isEncoder && !it.isAlias && target.mime in it.supportedTypes }
-                .filter {
-                    runCatching {
-                        it.getCapabilitiesForType(target.mime).isFormatSupported(base1080)
-                    }.getOrDefault(false)
-                }
-                .sortedWith(
-                    compareByDescending<MediaCodecInfo> { it.isHardwareAccelerated }
-                        .thenByDescending { supportsLowLatency(it, target.mime) }
-                        .thenByDescending { supports4k(it, target.mime) },
-                )
-
-            for (info in matched) {
-                val (maxW, maxH) = maxSupportedResolution(info, target.mime)
-                arr.put(
-                    JSONObject()
-                        .put("codec", target.id)
-                        .put("name", info.name)
-                        .put("hardware", info.isHardwareAccelerated)
-                        .put("low_latency", supportsLowLatency(info, target.mime))
-                        .put("max_width", maxW)
-                        .put("max_height", maxH),
-                )
-            }
-        }
-        return arr.toString()
+        val activeTargets = targets
+        val entries = collectProbedEntries(readRegularCodecs(), activeTargets)
+        return buildCodecCandidatesJson(entries, activeTargets.map { it.id }, includeEncoders = false)
     }
 
     fun probeCodecCandidatesJson(): String {
-        val codecs = runCatching {
-            MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.toList()
-        }.getOrDefault(emptyList())
+        val activeTargets = targets
+        val entries = collectProbedEntries(readRegularCodecs(), activeTargets)
+        return buildCodecCandidatesJson(entries, activeTargets.map { it.id }, includeEncoders = true)
+    }
 
+    internal fun computeLocalCodecSupport(
+        entries: List<ProbedCodecEntry>,
+        codecIds: List<String>,
+    ): Map<String, LocalCodecSupport> {
+        val map = LinkedHashMap<String, LocalCodecSupport>()
+        for (codecId in codecIds) {
+            val matched = entries.filter {
+                it.codec == codecId && !it.isEncoder && !it.isAlias && it.supports1080p
+            }
+            map[codecId] = LocalCodecSupport(
+                hasHardware = matched.any { it.hardware },
+                hasSoftware = matched.any { !it.hardware },
+            )
+        }
+        return map.toMap()
+    }
+
+    internal fun selectCodecCandidates(
+        entries: List<ProbedCodecEntry>,
+        codecIds: List<String>,
+        encoder: Boolean,
+    ): List<ProbedCodecEntry> = buildList {
+        for (codecId in codecIds) {
+            val matched = entries
+                .filter { it.codec == codecId && it.isEncoder == encoder && !it.isAlias && it.supports1080p }
+                .sortedWith(
+                    compareByDescending<ProbedCodecEntry> { it.hardware }
+                        .thenByDescending { it.lowLatency }
+                        .thenByDescending { it.supports4k },
+                )
+            addAll(matched)
+        }
+    }
+
+    internal fun buildCodecCandidatesJson(
+        entries: List<ProbedCodecEntry>,
+        codecIds: List<String>,
+        includeEncoders: Boolean,
+    ): String {
         val arr = JSONArray()
-        appendCandidatesJson(arr, codecs, encoder = false)
-        appendCandidatesJson(arr, codecs, encoder = true)
+        appendSerializedCandidates(arr, selectCodecCandidates(entries, codecIds, encoder = false))
+        if (includeEncoders) {
+            appendSerializedCandidates(arr, selectCodecCandidates(entries, codecIds, encoder = true))
+        }
         return arr.toString()
     }
 
-    private fun appendCandidatesJson(
-        arr: JSONArray,
-        codecs: List<MediaCodecInfo>,
-        encoder: Boolean,
-    ) {
-        for (target in targets) {
-            val base1080 = MediaFormat.createVideoFormat(target.mime, 1920, 1080).apply {
-                if (encoder) {
-                    setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
-                    setInteger(MediaFormat.KEY_BIT_RATE, 8_000_000)
-                    setInteger(MediaFormat.KEY_FRAME_RATE, 30)
-                    setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
-                }
-            }
-            val matched = codecs
-                .filter { it.isEncoder == encoder && !it.isAlias && target.mime in it.supportedTypes }
-                .filter {
-                    runCatching {
-                        it.getCapabilitiesForType(target.mime).isFormatSupported(base1080)
-                    }.getOrDefault(false)
-                }
-                .sortedWith(
-                    compareByDescending<MediaCodecInfo> { it.isHardwareAccelerated }
-                        .thenByDescending { supportsLowLatency(it, target.mime) }
-                        .thenByDescending { supports4k(it, target.mime) },
-                )
+    private fun appendSerializedCandidates(arr: JSONArray, candidates: List<ProbedCodecEntry>) {
+        for (entry in candidates) {
+            arr.put(
+                JSONObject()
+                    .put("codec", entry.codec)
+                    .put("name", entry.name)
+                    .put("hardware", entry.hardware)
+                    .put("low_latency", entry.lowLatency)
+                    .put("max_width", entry.maxWidth)
+                    .put("max_height", entry.maxHeight)
+                    .put("encoder", entry.isEncoder),
+            )
+        }
+    }
 
-            for (info in matched) {
+    private fun readRegularCodecs(): List<MediaCodecInfo> = runCatching {
+        MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.toList()
+    }.getOrDefault(emptyList())
+
+    private fun collectProbedEntries(
+        codecs: List<MediaCodecInfo>,
+        activeTargets: List<CodecTarget>,
+    ): List<ProbedCodecEntry> = buildList {
+        for (target in activeTargets) {
+            val decoder1080 = buildProbeFormat(target.mime, 1920, 1080, encoder = false)
+            val encoder1080 = buildProbeFormat(target.mime, 1920, 1080, encoder = true)
+            val decoder4k = buildProbeFormat(target.mime, 3840, 2160, encoder = false)
+            val encoder4k = buildProbeFormat(target.mime, 3840, 2160, encoder = true)
+            for (info in codecs) {
+                if (target.mime !in info.supportedTypes) continue
+                val encoder = info.isEncoder
+                val fmt1080 = if (encoder) encoder1080 else decoder1080
+                val supports1080p = runCatching {
+                    info.getCapabilitiesForType(target.mime).isFormatSupported(fmt1080)
+                }.getOrDefault(false)
+                if (!supports1080p) continue
+                val fmt4k = if (encoder) encoder4k else decoder4k
+                val supports4k = runCatching {
+                    info.getCapabilitiesForType(target.mime).isFormatSupported(fmt4k)
+                }.getOrDefault(false)
                 val (maxW, maxH) = maxSupportedResolution(info, target.mime)
-                arr.put(
-                    JSONObject()
-                        .put("codec", target.id)
-                        .put("name", info.name)
-                        .put("hardware", info.isHardwareAccelerated)
-                        .put("low_latency", supportsLowLatency(info, target.mime))
-                        .put("max_width", maxW)
-                        .put("max_height", maxH)
-                        .put("encoder", encoder),
+                add(
+                    ProbedCodecEntry(
+                        codec = target.id,
+                        name = info.name,
+                        isEncoder = encoder,
+                        isAlias = info.isAlias,
+                        hardware = info.isHardwareAccelerated,
+                        lowLatency = supportsLowLatency(info, target.mime),
+                        supports1080p = true,
+                        supports4k = supports4k,
+                        maxWidth = maxW,
+                        maxHeight = maxH,
+                    ),
                 )
             }
         }
     }
+
+    private fun buildProbeFormat(mime: String, width: Int, height: Int, encoder: Boolean): MediaFormat =
+        MediaFormat.createVideoFormat(mime, width, height).apply {
+            if (encoder) {
+                setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
+                setInteger(MediaFormat.KEY_BIT_RATE, if (width >= 3840) 20_000_000 else 8_000_000)
+                setInteger(MediaFormat.KEY_FRAME_RATE, 30)
+                setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
+            }
+        }
 
     private fun supportsLowLatency(info: MediaCodecInfo, mime: String): Boolean {
         if (Build.VERSION.SDK_INT < 30) return false
         return runCatching {
             info.getCapabilitiesForType(mime)
                 .isFeatureSupported(MediaCodecInfo.CodecCapabilities.FEATURE_LowLatency)
-        }.getOrDefault(false)
-    }
-
-    private fun supports4k(info: MediaCodecInfo, mime: String): Boolean {
-        val fmt4k = MediaFormat.createVideoFormat(mime, 3840, 2160)
-        return runCatching {
-            info.getCapabilitiesForType(mime).isFormatSupported(fmt4k)
         }.getOrDefault(false)
     }
 

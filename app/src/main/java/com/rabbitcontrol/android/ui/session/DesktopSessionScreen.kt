@@ -30,22 +30,21 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -93,6 +92,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layoutId
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -101,7 +102,9 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -125,6 +128,7 @@ import com.rabbitcontrol.android.core.nativebridge.NegotiatedStreamInfo
 import com.rabbitcontrol.android.core.nativebridge.formatVideoCodecLabel
 import com.rabbitcontrol.android.core.session.SessionStatus
 import com.rabbitcontrol.android.core.session.formatSessionErrorDetail
+import com.rabbitcontrol.android.core.session.isWaitingForFirstFrame
 import com.rabbitcontrol.android.core.session.shouldDisconnectOnBack
 import com.rabbitcontrol.android.core.video.NativeVideoStageView
 import com.rabbitcontrol.android.session.Core
@@ -234,6 +238,23 @@ fun DesktopSessionScreen(
     }
     val pillAlpha by animateFloatAsState(targetValue = if (pillDimmed) 0.38f else 0.95f, label = "pillAlpha")
 
+    val firstFrameOverlayDismissed by viewModel.firstFrameOverlayDismissed.collectAsStateWithLifecycle()
+    val waitingForFirstFrame = state.isWaitingForFirstFrame()
+    LaunchedEffect(waitingForFirstFrame, state.targetId) {
+        if (!waitingForFirstFrame) {
+            viewModel.resetFirstFrameOverlayDismissed()
+        }
+    }
+    var firstFrameSlow by remember { mutableStateOf(false) }
+    LaunchedEffect(waitingForFirstFrame, firstFrameOverlayDismissed, state.targetId) {
+        firstFrameSlow = false
+        if (waitingForFirstFrame && !firstFrameOverlayDismissed) {
+            delay(5000L)
+            firstFrameSlow = true
+        }
+    }
+    val showFirstFrameOverlay = waitingForFirstFrame && !firstFrameOverlayDismissed
+
     var passwordInput by remember { mutableStateOf("") }
     var dragLocked by remember { mutableStateOf(false) }
     var disconnectConfirm by remember { mutableStateOf(false) }
@@ -247,6 +268,7 @@ fun DesktopSessionScreen(
     ) {
         when {
             drawerOpen -> viewModel.setDrawerOpen(false)
+            showFirstFrameOverlay -> leaveSession()
             state.status is SessionStatus.Streaming -> disconnectConfirm = true
             else -> leaveSession()
         }
@@ -256,7 +278,10 @@ fun DesktopSessionScreen(
     var showGestureGuideOverride by remember { mutableStateOf(false) }
 
     val showGestureGuide = showGestureGuideOverride ||
-        (!sidebarConfig.gestureGuideSeen && state.status is SessionStatus.Streaming && (isPortrait || sidebarConfig.showLandscapeSidebars))
+        (!sidebarConfig.gestureGuideSeen &&
+            state.status is SessionStatus.Streaming &&
+            state.firstFrameSeen &&
+            (isPortrait || sidebarConfig.showLandscapeSidebars))
 
     fun openControlPanel(tab: ControlPanelTab = ControlPanelTab.Controls) {
         initialControlTab = tab
@@ -323,21 +348,20 @@ fun DesktopSessionScreen(
             modifier = Modifier.size(1.dp),
         )
 
-        if (isPortrait) {
-            // Portrait Adaptive Mode: Fullscreen (vertical target / full view) or Split Trackpad (one-handed desktop)
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(SessionPalette.canvas)
-                    .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Top))
-                    .statusBarsPadding()
-                    .navigationBarsPadding(),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(if (usePortraitTrackpad) 0.45f else 1f),
-                ) {
+        val isLandscapeSidebars = !isPortrait && sidebarConfig.showLandscapeSidebars
+        val isLandscapeFullscreen = !isPortrait && !sidebarConfig.showLandscapeSidebars
+        val density = LocalDensity.current
+        val portraitTopInsetPx = WindowInsets.displayCutout.union(WindowInsets.statusBars).getTop(density)
+        val portraitBottomInsetPx = WindowInsets.navigationBars.getBottom(density)
+
+        // Single persistent stage slot: orientation, split-trackpad, and sidebar toggles only
+        // resize/reposition NativeVideoStageView without detaching or recreating SurfaceView.
+        Layout(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(SessionPalette.canvas),
+            content = {
+                Box(modifier = Modifier.layoutId("stage")) {
                     VideoAndCursorAndroidView(
                         onStageCreated = { stg ->
                             stg.onZoomChanged = { zoomScale = it }
@@ -366,8 +390,21 @@ fun DesktopSessionScreen(
                         onDoneEditing = { viewModel.setKeymapEditing(false) },
                     )
 
+                    val badgeInsets = if (isLandscapeFullscreen) Modifier.systemBarsPadding() else Modifier
+                    val badgePad = if (isLandscapeFullscreen) 14.dp else 10.dp
+                    val zoomTopPad = if (state.watchOnly) {
+                        if (isLandscapeFullscreen) 48.dp else 42.dp
+                    } else {
+                        badgePad
+                    }
+
                     if (state.watchOnly) {
-                        WatchModeBadge(modifier = Modifier.align(Alignment.TopStart).padding(10.dp))
+                        WatchModeBadge(
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .then(badgeInsets)
+                                .padding(badgePad),
+                        )
                     }
                     if (zoomScale > 1.02f) {
                         ZoomBadge(
@@ -375,10 +412,11 @@ fun DesktopSessionScreen(
                             onReset = { handleQuickAction(QuickActionKind.ResetZoom) },
                             modifier = Modifier
                                 .align(Alignment.TopStart)
-                                .padding(start = 10.dp, top = if (state.watchOnly) 42.dp else 10.dp),
+                                .then(badgeInsets)
+                                .padding(start = badgePad, top = zoomTopPad),
                         )
                     }
-                    if (rightClickModHeld || dragModHeld) {
+                    if (!isLandscapeFullscreen && (rightClickModHeld || dragModHeld)) {
                         ModifierModeBadge(
                             text = stringResource(
                                 if (rightClickModHeld) R.string.session_banner_right_hold else R.string.session_banner_drag_hold,
@@ -395,355 +433,303 @@ fun DesktopSessionScreen(
                             negotiated = state.negotiated,
                             preferHardware = prefs.preferHardwareDecode,
                             onClick = { openControlPanel(ControlPanelTab.Display) },
-                            modifier = Modifier.align(Alignment.TopEnd).padding(10.dp),
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .then(badgeInsets)
+                                .padding(badgePad),
                         )
                     }
                 }
 
-                if (usePortraitTrackpad) {
-                    // Middle Ergonomic Action Dock
-                    HorizontalDivider(color = SessionPalette.border, thickness = 1.dp)
-                    Row(
+                if (isPortrait) {
+                    Column(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .height(50.dp)
-                            .background(SessionPalette.chrome)
-                            .padding(horizontal = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                            .layoutId("portrait_bottom")
+                            .fillMaxSize(),
                     ) {
-                        CompactStripButton(
-                            label = stringResource(R.string.preview_btn_left),
-                            active = false,
-                            onClick = {
-                                if (dragLocked) {
-                                    dragLocked = false
-                                    Core.sendMouseButton(0, false)
+                        if (usePortraitTrackpad) {
+                            // Middle Ergonomic Action Dock
+                            HorizontalDivider(color = SessionPalette.border, thickness = 1.dp)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(50.dp)
+                                    .background(SessionPalette.chrome)
+                                    .padding(horizontal = 8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                CompactStripButton(
+                                    label = stringResource(R.string.preview_btn_left),
+                                    active = false,
+                                    onClick = {
+                                        if (dragLocked) {
+                                            dragLocked = false
+                                            Core.sendMouseButton(0, false)
+                                        } else {
+                                            Core.sendMouseButton(0, true)
+                                            Core.sendMouseButton(0, false)
+                                        }
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                )
+                                CompactStripButton(
+                                    label = stringResource(if (dragLocked) R.string.session_drag_active else R.string.session_drag),
+                                    active = dragLocked,
+                                    onClick = { handleQuickAction(QuickActionKind.DragLock) },
+                                    modifier = Modifier.weight(1f),
+                                )
+                                CompactStripButton(
+                                    label = stringResource(R.string.preview_btn_right),
+                                    active = false,
+                                    onClick = {
+                                        Core.sendMouseButton(1, true)
+                                        Core.sendMouseButton(1, false)
+                                    },
+                                    modifier = Modifier.weight(0.9f),
+                                )
+                                Box(modifier = Modifier.width(1.dp).height(22.dp).background(SessionPalette.border))
+                                IconButton(
+                                    onClick = { viewModel.setPortraitLayoutMode(PortraitLayoutMode.Fullscreen) },
+                                    modifier = Modifier.size(40.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Fullscreen,
+                                        contentDescription = stringResource(R.string.session_cd_fullscreen),
+                                        tint = SessionPalette.text,
+                                    )
+                                }
+                                IconButton(onClick = ::toggleKeyboardAndIme, modifier = Modifier.size(40.dp)) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Keyboard,
+                                        contentDescription = stringResource(R.string.session_cd_keyboard),
+                                        tint = if (keyboardBarVisible) SessionPalette.accentText else SessionPalette.text,
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { openControlPanel(ControlPanelTab.Controls) },
+                                    modifier = Modifier.size(40.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Tune,
+                                        contentDescription = stringResource(R.string.session_cd_control_center),
+                                        tint = SessionPalette.accentText,
+                                    )
+                                }
+                            }
+                            HorizontalDivider(color = SessionPalette.border, thickness = 1.dp)
+
+                            // Dedicated Bottom Precision Trackpad
+                            DisposableEffect(Unit) {
+                                onDispose { bottomTrackpadRef = null }
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .weight(1f)
+                                    .background(SessionPalette.trackpad),
+                            ) {
+                                AndroidView(
+                                    factory = { ctx ->
+                                        PrecisionTouchLayer(
+                                            context = ctx,
+                                            stageProvider = { stageRef },
+                                            trackpadOnly = true,
+                                            onMove = { nx, ny ->
+                                                Core.sendMouseMove(nx, ny)
+                                                overlayTouchRef?.syncNormalizedPosition(nx, ny)
+                                            },
+                                            onButton = { btn, pressed -> Core.sendMouseButton(btn, pressed) },
+                                            onWheel = { delta, horiz -> Core.sendMouseWheel(delta, horiz) },
+                                        ).also { bottomTrackpadRef = it }
+                                    },
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                                Text(
+                                    text = stringResource(R.string.session_trackpad_hint),
+                                    color = SessionPalette.muted.copy(alpha = 0.65f),
+                                    fontSize = 11.sp,
+                                    modifier = Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .padding(bottom = 12.dp),
+                                )
+                            }
+                        } else {
+                            // Compact Portrait Fullscreen Bottom Bar
+                            HorizontalDivider(color = SessionPalette.border, thickness = 1.dp)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(56.dp)
+                                    .background(SessionPalette.chrome),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                PortraitHoldModifierButton(
+                                    icon = Icons.Rounded.Mouse,
+                                    label = stringResource(if (rightClickModHeld) R.string.session_right_active else R.string.session_right_hold),
+                                    held = rightClickModHeld,
+                                    activeTint = Color(0xFF4C8DFF),
+                                    onHoldChanged = { rightClickModHeld = it },
+                                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                                )
+                                PortraitBarButton(
+                                    icon = Icons.Rounded.TouchApp,
+                                    label = stringResource(R.string.session_trackpad),
+                                    active = false,
+                                    onClick = { viewModel.setPortraitLayoutMode(PortraitLayoutMode.SplitTrackpad) },
+                                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                                )
+                                PortraitBarButton(
+                                    icon = Icons.Rounded.Keyboard,
+                                    label = stringResource(R.string.session_cd_keyboard),
+                                    active = keyboardBarVisible,
+                                    onClick = ::toggleKeyboardAndIme,
+                                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                                )
+                                PortraitBarButton(
+                                    icon = Icons.Rounded.ScreenRotation,
+                                    label = stringResource(R.string.session_landscape),
+                                    active = false,
+                                    onClick = { handleQuickAction(QuickActionKind.ToggleOrientation) },
+                                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                                )
+                                PortraitBarButton(
+                                    icon = Icons.Rounded.Tune,
+                                    label = stringResource(R.string.session_actions),
+                                    active = false,
+                                    tintAccent = true,
+                                    onClick = { openControlPanel(ControlPanelTab.Controls) },
+                                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                                )
+                            }
+                        }
+                    }
+                } else if (isLandscapeSidebars) {
+                    Box(modifier = Modifier.layoutId("left_sidebar")) {
+                        LandscapeLeftSidebar(
+                            slots = sidebarConfig.leftSlots,
+                            zoomScale = zoomScale,
+                            rightClickHeld = rightClickModHeld,
+                            dragModHeld = dragModHeld,
+                            dragLocked = dragLocked,
+                            audioMuted = state.audioMuted,
+                            showHud = prefs.showHud,
+                            keymapEnabled = keymapState.enabled,
+                            onHoldRightClick = { rightClickModHeld = it },
+                            onHoldDrag = { dragModHeld = it },
+                            onSlotClick = { idx, action ->
+                                if (action == QuickActionKind.Empty) {
+                                    editingSlotTarget = EditingSlotTarget(SidebarSide.Left, idx)
                                 } else {
-                                    Core.sendMouseButton(0, true)
-                                    Core.sendMouseButton(0, false)
+                                    handleQuickAction(action)
                                 }
                             },
-                            modifier = Modifier.weight(1f),
-                        )
-                        CompactStripButton(
-                            label = stringResource(if (dragLocked) R.string.session_drag_active else R.string.session_drag),
-                            active = dragLocked,
-                            onClick = { handleQuickAction(QuickActionKind.DragLock) },
-                            modifier = Modifier.weight(1f),
-                        )
-                        CompactStripButton(
-                            label = stringResource(R.string.preview_btn_right),
-                            active = false,
-                            onClick = {
-                                Core.sendMouseButton(1, true)
-                                Core.sendMouseButton(1, false)
+                            onSlotLongClick = { idx ->
+                                editingSlotTarget = EditingSlotTarget(SidebarSide.Left, idx)
                             },
-                            modifier = Modifier.weight(0.9f),
-                        )
-                        Box(modifier = Modifier.width(1.dp).height(22.dp).background(SessionPalette.border))
-                        IconButton(
-                            onClick = { viewModel.setPortraitLayoutMode(PortraitLayoutMode.Fullscreen) },
-                            modifier = Modifier.size(40.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Fullscreen,
-                                contentDescription = stringResource(R.string.session_cd_fullscreen),
-                                tint = SessionPalette.text,
-                            )
-                        }
-                        IconButton(onClick = ::toggleKeyboardAndIme, modifier = Modifier.size(40.dp)) {
-                            Icon(
-                                imageVector = Icons.Rounded.Keyboard,
-                                contentDescription = stringResource(R.string.session_cd_keyboard),
-                                tint = if (keyboardBarVisible) SessionPalette.accentText else SessionPalette.text,
-                            )
-                        }
-                        IconButton(
-                            onClick = { openControlPanel(ControlPanelTab.Controls) },
-                            modifier = Modifier.size(40.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Tune,
-                                contentDescription = stringResource(R.string.session_cd_control_center),
-                                tint = SessionPalette.accentText,
-                            )
-                        }
-                    }
-                    HorizontalDivider(color = SessionPalette.border, thickness = 1.dp)
-
-                    // Dedicated Bottom Precision Trackpad
-                    DisposableEffect(Unit) {
-                        onDispose { bottomTrackpadRef = null }
-                    }
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(0.55f)
-                            .background(SessionPalette.trackpad),
-                    ) {
-                        AndroidView(
-                            factory = { ctx ->
-                                PrecisionTouchLayer(
-                                    context = ctx,
-                                    stageProvider = { stageRef },
-                                    trackpadOnly = true,
-                                    onMove = { nx, ny ->
-                                        Core.sendMouseMove(nx, ny)
-                                        overlayTouchRef?.syncNormalizedPosition(nx, ny)
-                                    },
-                                    onButton = { btn, pressed -> Core.sendMouseButton(btn, pressed) },
-                                    onWheel = { delta, horiz -> Core.sendMouseWheel(delta, horiz) },
-                                ).also { bottomTrackpadRef = it }
-                            },
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                        Text(
-                            text = stringResource(R.string.session_trackpad_hint),
-                            color = SessionPalette.muted.copy(alpha = 0.65f),
-                            fontSize = 11.sp,
-                            modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .padding(bottom = 12.dp),
                         )
                     }
-                } else {
-                    // Compact Portrait Fullscreen Bottom Bar
-                    HorizontalDivider(color = SessionPalette.border, thickness = 1.dp)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(56.dp)
-                            .background(SessionPalette.chrome),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        PortraitHoldModifierButton(
-                            icon = Icons.Rounded.Mouse,
-                            label = stringResource(if (rightClickModHeld) R.string.session_right_active else R.string.session_right_hold),
-                            held = rightClickModHeld,
-                            activeTint = Color(0xFF4C8DFF),
-                            onHoldChanged = { rightClickModHeld = it },
-                            modifier = Modifier.weight(1f).fillMaxHeight(),
-                        )
-                        PortraitBarButton(
-                            icon = Icons.Rounded.TouchApp,
-                            label = stringResource(R.string.session_trackpad),
-                            active = false,
-                            onClick = { viewModel.setPortraitLayoutMode(PortraitLayoutMode.SplitTrackpad) },
-                            modifier = Modifier.weight(1f).fillMaxHeight(),
-                        )
-                        PortraitBarButton(
-                            icon = Icons.Rounded.Keyboard,
-                            label = stringResource(R.string.session_cd_keyboard),
-                            active = keyboardBarVisible,
-                            onClick = ::toggleKeyboardAndIme,
-                            modifier = Modifier.weight(1f).fillMaxHeight(),
-                        )
-                        PortraitBarButton(
-                            icon = Icons.Rounded.ScreenRotation,
-                            label = stringResource(R.string.session_landscape),
-                            active = false,
-                            onClick = { handleQuickAction(QuickActionKind.ToggleOrientation) },
-                            modifier = Modifier.weight(1f).fillMaxHeight(),
-                        )
-                        PortraitBarButton(
-                            icon = Icons.Rounded.Tune,
-                            label = stringResource(R.string.session_actions),
-                            active = false,
-                            tintAccent = true,
-                            onClick = { openControlPanel(ControlPanelTab.Controls) },
-                            modifier = Modifier.weight(1f).fillMaxHeight(),
-                        )
-                    }
-                }
-            }
-        } else if (sidebarConfig.showLandscapeSidebars) {
-            // Landscape UU-Style Dual Sidebars (Left 3 Hold/Shortcut Zones + Center Viewport + Right Fixed 操作 + 3 Customizable Buttons)
-            Row(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(SessionPalette.canvas),
-            ) {
-                LandscapeLeftSidebar(
-                    slots = sidebarConfig.leftSlots,
-                    zoomScale = zoomScale,
-                    rightClickHeld = rightClickModHeld,
-                    dragModHeld = dragModHeld,
-                    dragLocked = dragLocked,
-                    audioMuted = state.audioMuted,
-                    showHud = prefs.showHud,
-                    keymapEnabled = keymapState.enabled,
-                    onHoldRightClick = { rightClickModHeld = it },
-                    onHoldDrag = { dragModHeld = it },
-                    onSlotClick = { idx, action ->
-                        if (action == QuickActionKind.Empty) {
-                            editingSlotTarget = EditingSlotTarget(SidebarSide.Left, idx)
-                        } else {
-                            handleQuickAction(action)
-                        }
-                    },
-                    onSlotLongClick = { idx ->
-                        editingSlotTarget = EditingSlotTarget(SidebarSide.Left, idx)
-                    },
-                )
-
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight(),
-                ) {
-                    VideoAndCursorAndroidView(
-                        onStageCreated = { stg ->
-                            stg.onZoomChanged = { zoomScale = it }
-                            stageRef = stg
-                        },
-                        onTouchCreated = { overlayTouchRef = it },
-                        onSurfaceReady = viewModel::attachSurface,
-                        onSurfaceLost = viewModel::detachSurface,
-                        onSyncedMove = { nx, ny -> Core.sendMouseMove(nx, ny) },
-                    )
-
-                    SessionKeyMappingOverlay(
-                        keymapState = keymapState,
-                        editing = keymapEditing,
-                        onExecuteQuickAction = ::handleQuickAction,
-                        onSelectProfile = viewModel::selectKeymapProfile,
-                        onOpacityChange = viewModel::setKeymapOpacity,
-                        onMoveItem = viewModel::moveKeymapItem,
-                        onResizeItem = viewModel::resizeKeymapItem,
-                        onAddItem = viewModel::addKeymapItem,
-                        onRemoveItem = viewModel::removeKeymapItem,
-                        onResetProfile = viewModel::resetActiveKeymapProfile,
-                        onDoneEditing = { viewModel.setKeymapEditing(false) },
-                    )
-
-                    if (state.watchOnly) {
-                        WatchModeBadge(modifier = Modifier.align(Alignment.TopStart).padding(10.dp))
-                    }
-                    if (zoomScale > 1.02f) {
-                        ZoomBadge(
+                    Box(modifier = Modifier.layoutId("right_sidebar")) {
+                        LandscapeRightSidebar(
+                            slots = sidebarConfig.rightSlots,
                             zoomScale = zoomScale,
-                            onReset = { handleQuickAction(QuickActionKind.ResetZoom) },
-                            modifier = Modifier
-                                .align(Alignment.TopStart)
-                                .padding(start = 10.dp, top = if (state.watchOnly) 42.dp else 10.dp),
-                        )
-                    }
-                    if (rightClickModHeld || dragModHeld) {
-                        ModifierModeBadge(
-                            text = stringResource(
-                                if (rightClickModHeld) R.string.session_banner_right_hold else R.string.session_banner_drag_hold,
-                            ),
-                            accentColor = if (rightClickModHeld) Color(0xFF4C8DFF) else Color(0xFF34C759),
-                            modifier = Modifier.align(Alignment.TopCenter).padding(top = 10.dp),
-                        )
-                    }
-                    if (prefs.showHud && state.negotiated != null) {
-                        LiveMiniHudBadge(
-                            hudFlow = viewModel.hud,
-                            mediaFlow = viewModel.media,
-                            displayConfig = state.displayConfig,
-                            negotiated = state.negotiated,
-                            preferHardware = prefs.preferHardwareDecode,
-                            onClick = { openControlPanel(ControlPanelTab.Display) },
-                            modifier = Modifier.align(Alignment.TopEnd).padding(10.dp),
+                            dragLocked = dragLocked,
+                            audioMuted = state.audioMuted,
+                            showHud = prefs.showHud,
+                            keymapEnabled = keymapState.enabled,
+                            keyboardVisible = keyboardBarVisible,
+                            onOpenControls = { openControlPanel(ControlPanelTab.Controls) },
+                            onSlotClick = { idx, action ->
+                                if (action == QuickActionKind.Empty) {
+                                    editingSlotTarget = EditingSlotTarget(SidebarSide.Right, idx)
+                                } else {
+                                    handleQuickAction(action)
+                                }
+                            },
+                            onSlotLongClick = { idx ->
+                                editingSlotTarget = EditingSlotTarget(SidebarSide.Right, idx)
+                            },
                         )
                     }
                 }
+            },
+        ) { measurables, constraints ->
+            val totalW = constraints.maxWidth
+            val totalH = constraints.maxHeight
+            val stageMeasurable = measurables.first { it.layoutId == "stage" }
 
-                LandscapeRightSidebar(
-                    slots = sidebarConfig.rightSlots,
-                    zoomScale = zoomScale,
-                    dragLocked = dragLocked,
-                    audioMuted = state.audioMuted,
-                    showHud = prefs.showHud,
-                    keymapEnabled = keymapState.enabled,
-                    keyboardVisible = keyboardBarVisible,
-                    onOpenControls = { openControlPanel(ControlPanelTab.Controls) },
-                    onSlotClick = { idx, action ->
-                        if (action == QuickActionKind.Empty) {
-                            editingSlotTarget = EditingSlotTarget(SidebarSide.Right, idx)
-                        } else {
-                            handleQuickAction(action)
-                        }
-                    },
-                    onSlotLongClick = { idx ->
-                        editingSlotTarget = EditingSlotTarget(SidebarSide.Right, idx)
-                    },
-                )
-            }
-        } else {
-            // Landscape Pure Fullscreen Mode (Micro-Pill fallback)
-            Box(modifier = Modifier.fillMaxSize()) {
-                VideoAndCursorAndroidView(
-                    onStageCreated = { stg ->
-                        stg.onZoomChanged = { zoomScale = it }
-                        stageRef = stg
-                    },
-                    onTouchCreated = { overlayTouchRef = it },
-                    onSurfaceReady = viewModel::attachSurface,
-                    onSurfaceLost = viewModel::detachSurface,
-                    onSyncedMove = { nx, ny -> Core.sendMouseMove(nx, ny) },
-                )
-
-                SessionKeyMappingOverlay(
-                    keymapState = keymapState,
-                    editing = keymapEditing,
-                    onExecuteQuickAction = ::handleQuickAction,
-                    onSelectProfile = viewModel::selectKeymapProfile,
-                    onOpacityChange = viewModel::setKeymapOpacity,
-                    onMoveItem = viewModel::moveKeymapItem,
-                    onResizeItem = viewModel::resizeKeymapItem,
-                    onAddItem = viewModel::addKeymapItem,
-                    onRemoveItem = viewModel::removeKeymapItem,
-                    onResetProfile = viewModel::resetActiveKeymapProfile,
-                    onDoneEditing = { viewModel.setKeymapEditing(false) },
-                )
-
-                if (state.watchOnly) {
-                    WatchModeBadge(modifier = Modifier.align(Alignment.TopStart).systemBarsPadding().padding(14.dp))
+            when {
+                isPortrait -> {
+                    val bottomMeasurable = measurables.firstOrNull { it.layoutId == "portrait_bottom" }
+                    val availH = (totalH - portraitTopInsetPx - portraitBottomInsetPx).coerceAtLeast(0)
+                    val stageH: Int
+                    val bottomH: Int
+                    if (usePortraitTrackpad) {
+                        val fixedDockH = 52.dp.roundToPx()
+                        val remH = (availH - fixedDockH).coerceAtLeast(0)
+                        stageH = (remH * 0.45f).roundToInt().coerceAtLeast(0)
+                        bottomH = (availH - stageH).coerceAtLeast(0)
+                    } else {
+                        val fixedBarH = 57.dp.roundToPx().coerceAtMost(availH)
+                        stageH = (availH - fixedBarH).coerceAtLeast(0)
+                        bottomH = fixedBarH
+                    }
+                    val stagePlaceable = stageMeasurable.measure(Constraints.fixed(totalW, stageH))
+                    val bottomPlaceable = bottomMeasurable?.measure(Constraints.fixed(totalW, bottomH))
+                    layout(totalW, totalH) {
+                        stagePlaceable.placeRelative(0, portraitTopInsetPx)
+                        bottomPlaceable?.placeRelative(0, portraitTopInsetPx + stageH)
+                    }
                 }
-                if (zoomScale > 1.02f) {
-                    ZoomBadge(
-                        zoomScale = zoomScale,
-                        onReset = { handleQuickAction(QuickActionKind.ResetZoom) },
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .systemBarsPadding()
-                            .padding(start = 14.dp, top = if (state.watchOnly) 48.dp else 14.dp),
+                isLandscapeSidebars -> {
+                    val leftMeasurable = measurables.firstOrNull { it.layoutId == "left_sidebar" }
+                    val rightMeasurable = measurables.firstOrNull { it.layoutId == "right_sidebar" }
+                    val sideConstraints = Constraints(
+                        minWidth = 0,
+                        maxWidth = totalW,
+                        minHeight = totalH,
+                        maxHeight = totalH,
                     )
+                    val leftPlaceable = leftMeasurable?.measure(sideConstraints)
+                    val rightPlaceable = rightMeasurable?.measure(sideConstraints)
+                    val leftW = leftPlaceable?.width ?: 0
+                    val rightW = rightPlaceable?.width ?: 0
+                    val stageW = (totalW - leftW - rightW).coerceAtLeast(0)
+                    val stagePlaceable = stageMeasurable.measure(Constraints.fixed(stageW, totalH))
+                    layout(totalW, totalH) {
+                        leftPlaceable?.placeRelative(0, 0)
+                        stagePlaceable.placeRelative(leftW, 0)
+                        rightPlaceable?.placeRelative(leftW + stageW, 0)
+                    }
                 }
-                if (prefs.showHud && state.negotiated != null) {
-                    LiveMiniHudBadge(
-                        hudFlow = viewModel.hud,
-                        mediaFlow = viewModel.media,
-                        displayConfig = state.displayConfig,
-                        negotiated = state.negotiated,
-                        preferHardware = prefs.preferHardwareDecode,
-                        onClick = { openControlPanel(ControlPanelTab.Display) },
-                        modifier = Modifier.align(Alignment.TopEnd).systemBarsPadding().padding(14.dp),
-                    )
+                else -> {
+                    val stagePlaceable = stageMeasurable.measure(Constraints.fixed(totalW, totalH))
+                    layout(totalW, totalH) {
+                        stagePlaceable.placeRelative(0, 0)
+                    }
                 }
-
-                EdgeSnappedMicroPill(
-                    alpha = pillAlpha,
-                    keyboardActive = keyboardBarVisible,
-                    touchMode = prefs.touchMode,
-                    onTouch = { lastPillTouchMs = System.currentTimeMillis() },
-                    onToggleKeyboard = {
-                        lastPillTouchMs = System.currentTimeMillis()
-                        toggleKeyboardAndIme()
-                    },
-                    onToggleTouchMode = {
-                        lastPillTouchMs = System.currentTimeMillis()
-                        handleQuickAction(QuickActionKind.ToggleTouchMode)
-                    },
-                    onOpenControlPanel = {
-                        lastPillTouchMs = System.currentTimeMillis()
-                        openControlPanel(ControlPanelTab.Controls)
-                    },
-                )
             }
+        }
+
+        if (isLandscapeFullscreen) {
+            EdgeSnappedMicroPill(
+                alpha = pillAlpha,
+                keyboardActive = keyboardBarVisible,
+                touchMode = prefs.touchMode,
+                onTouch = { lastPillTouchMs = System.currentTimeMillis() },
+                onToggleKeyboard = {
+                    lastPillTouchMs = System.currentTimeMillis()
+                    toggleKeyboardAndIme()
+                },
+                onToggleTouchMode = {
+                    lastPillTouchMs = System.currentTimeMillis()
+                    handleQuickAction(QuickActionKind.ToggleTouchMode)
+                },
+                onOpenControlPanel = {
+                    lastPillTouchMs = System.currentTimeMillis()
+                    openControlPanel(ControlPanelTab.Controls)
+                },
+            )
         }
 
         // Pinned-Anchor Floating System IME Extended Bar (lifts cleanly above IME)
@@ -834,62 +820,134 @@ fun DesktopSessionScreen(
             )
         }
 
-        // Connection / Auth / Switching / Reconnecting Overlay
-        when (val st = state.status) {
-            is SessionStatus.Connecting, is SessionStatus.Switching, is SessionStatus.Reconnecting -> {
-                val msg = when (st) {
-                    is SessionStatus.Connecting -> st.label
-                    is SessionStatus.Switching -> st.reason
-                    is SessionStatus.Reconnecting -> st.reason
-                    else -> ""
-                }
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(SessionPalette.scrim),
-                    contentAlignment = Alignment.Center,
+        // Connection / First-Frame / Switching / Reconnecting Overlay
+        val st = state.status
+        val isConnectingLike = st is SessionStatus.Connecting ||
+            st is SessionStatus.Switching ||
+            st is SessionStatus.Reconnecting
+        val showLoadingOverlay = isConnectingLike || showFirstFrameOverlay
+        var lastLoadingMsg by remember { mutableStateOf("") }
+        val activeLoadingMsg = when {
+            st is SessionStatus.Connecting -> st.label
+            st is SessionStatus.Switching -> st.reason
+            st is SessionStatus.Reconnecting -> st.reason
+            showFirstFrameOverlay -> stringResource(R.string.session_stage_first_frame)
+            else -> lastLoadingMsg
+        }
+        if (showLoadingOverlay && activeLoadingMsg.isNotEmpty()) {
+            lastLoadingMsg = activeLoadingMsg
+        }
+        AnimatedVisibility(
+            visible = showLoadingOverlay,
+            enter = fadeIn(animationSpec = tween(120)),
+            exit = fadeOut(animationSpec = tween(180)),
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(SessionPalette.scrim)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {},
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(RabbitRadius.Xl),
+                    color = SessionPalette.chromeElevated,
+                    tonalElevation = 0.dp,
+                    shadowElevation = RabbitElevation.Floating,
+                    border = BorderStroke(1.dp, SessionPalette.border),
+                    modifier = Modifier.width(308.dp),
                 ) {
-                    Surface(
-                        shape = RoundedCornerShape(RabbitRadius.Xl),
-                        color = SessionPalette.chromeElevated,
-                        tonalElevation = 0.dp,
-                        shadowElevation = RabbitElevation.Floating,
-                        border = BorderStroke(1.dp, SessionPalette.border),
-                        modifier = Modifier.width(300.dp),
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 22.dp),
                     ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier.padding(horizontal = 24.dp, vertical = 22.dp),
-                        ) {
-                            CircularProgressIndicator(color = SessionPalette.accent, strokeWidth = 3.dp)
-                            Spacer(modifier = Modifier.height(14.dp))
+                        CircularProgressIndicator(color = SessionPalette.accent, strokeWidth = 3.dp)
+                        Spacer(modifier = Modifier.height(14.dp))
+                        Text(
+                            state.deviceName.ifBlank { state.targetId },
+                            color = SessionPalette.text,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = activeLoadingMsg.ifEmpty { lastLoadingMsg },
+                            color = SessionPalette.muted,
+                            fontSize = 13.sp,
+                            textAlign = TextAlign.Center,
+                        )
+                        if (showFirstFrameOverlay && firstFrameSlow) {
+                            Spacer(modifier = Modifier.height(8.dp))
                             Text(
-                                state.deviceName.ifBlank { state.targetId },
-                                color = SessionPalette.text,
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.SemiBold,
+                                text = stringResource(R.string.session_first_frame_slow_hint),
+                                color = SessionPalette.muted.copy(alpha = 0.85f),
+                                fontSize = 12.sp,
+                                textAlign = TextAlign.Center,
                             )
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Text(msg, color = SessionPalette.muted, fontSize = 13.sp)
-                            if (st !is SessionStatus.Switching) {
-                                Spacer(modifier = Modifier.height(14.dp))
-                                SessionOverlayConnectionModeBar(
-                                    selected = prefs.connectionMode,
-                                    onSelect = viewModel::setConnectionMode,
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Button(
+                                    onClick = { viewModel.requestIdr() },
+                                    shape = RoundedCornerShape(RabbitRadius.Md),
+                                    elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp, 0.dp, 0.dp, 0.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = SessionPalette.accent,
+                                        contentColor = Color.White,
+                                    ),
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.session_first_frame_refresh),
+                                        fontSize = 12.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                TextButton(
+                                    onClick = { viewModel.dismissFirstFrameOverlay() },
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.session_first_frame_dismiss),
+                                        color = SessionPalette.text,
+                                        fontSize = 12.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                            TextButton(onClick = { viewModel.reconnectCurrent() }) {
+                                Text(
+                                    text = stringResource(R.string.session_reconnect),
+                                    color = SessionPalette.accentText,
+                                    fontSize = 12.sp,
                                 )
                             }
-                            Spacer(modifier = Modifier.height(10.dp))
-                            TextButton(onClick = {
-                                viewModel.disconnect(false)
-                                onExitSession()
-                            }) {
-                                Text(stringResource(R.string.session_cancel_connect), color = SessionPalette.dangerText)
-                            }
+                        } else if (isConnectingLike && st !is SessionStatus.Switching) {
+                            Spacer(modifier = Modifier.height(14.dp))
+                            SessionOverlayConnectionModeBar(
+                                selected = prefs.connectionMode,
+                                onSelect = viewModel::setConnectionMode,
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(10.dp))
+                        TextButton(onClick = leaveSession) {
+                            Text(stringResource(R.string.session_cancel_connect), color = SessionPalette.dangerText)
                         }
                     }
                 }
             }
+        }
 
+        when (st) {
             is SessionStatus.Error, is SessionStatus.Ended -> {
                 val uiErr = when (st) {
                     is SessionStatus.Error -> st.uiError
@@ -916,7 +974,12 @@ fun DesktopSessionScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(SessionPalette.scrim),
+                        .background(SessionPalette.scrim)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {},
+                        ),
                     contentAlignment = Alignment.Center,
                 ) {
                     Surface(
@@ -1193,20 +1256,27 @@ private fun VideoAndCursorAndroidView(
     onStageCreated: (NativeVideoStageView) -> Unit,
     onTouchCreated: (PrecisionTouchLayer) -> Unit,
     onSurfaceReady: (android.view.Surface) -> Unit,
-    onSurfaceLost: () -> Unit,
+    onSurfaceLost: (android.view.Surface) -> Unit,
     onSyncedMove: (Int, Int) -> Unit,
 ) {
+    val latestSurfaceReady by rememberUpdatedState(onSurfaceReady)
+    val latestSurfaceLost by rememberUpdatedState(onSurfaceLost)
+    val latestSyncedMove by rememberUpdatedState(onSyncedMove)
     AndroidView(
         factory = { ctx ->
             var stage: NativeVideoStageView? = null
-            val container = NativeVideoStageView(ctx, onSurfaceReady, onSurfaceLost)
+            val container = NativeVideoStageView(
+                context = ctx,
+                onSurfaceReady = { surface -> latestSurfaceReady(surface) },
+                onSurfaceLost = { surface -> latestSurfaceLost(surface) },
+            )
             stage = container
             onStageCreated(container)
             val touch = PrecisionTouchLayer(
                 context = ctx,
                 stageProvider = { stage },
                 trackpadOnly = false,
-                onMove = onSyncedMove,
+                onMove = { nx, ny -> latestSyncedMove(nx, ny) },
                 onButton = { btn, pressed -> Core.sendMouseButton(btn, pressed) },
                 onWheel = { delta, horiz -> Core.sendMouseWheel(delta, horiz) },
             )

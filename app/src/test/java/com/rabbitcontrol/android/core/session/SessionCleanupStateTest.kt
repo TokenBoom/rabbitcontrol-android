@@ -128,6 +128,27 @@ class SessionCleanupStateTest {
     }
 
     @Test
+    fun firstFrameGateAppliesOnlyToActiveDesktopStreamingBeforeFirstFrame() {
+        val streaming = ActiveSessionState(
+            status = SessionStatus.Streaming,
+            firstFrameSeen = false,
+            toolsOnly = false,
+            mediaPaused = false,
+        )
+
+        assertTrue(streaming.isWaitingForFirstFrame())
+        assertFalse(streaming.copy(firstFrameSeen = true).isWaitingForFirstFrame())
+        assertFalse(streaming.copy(toolsOnly = true).isWaitingForFirstFrame())
+        assertFalse(streaming.copy(mediaPaused = true).isWaitingForFirstFrame())
+        assertFalse(streaming.copy(status = SessionStatus.Connecting("connecting", "Connecting")).isWaitingForFirstFrame())
+        assertFalse(streaming.copy(status = SessionStatus.Switching("Switching")).isWaitingForFirstFrame())
+        assertFalse(streaming.copy(status = SessionStatus.Reconnecting(1, 3, "Reconnecting")).isWaitingForFirstFrame())
+        assertFalse(streaming.copy(status = SessionStatus.Ended("Ended")).isWaitingForFirstFrame())
+        assertFalse(streaming.copy(status = SessionStatus.Error("Error")).isWaitingForFirstFrame())
+        assertFalse(streaming.copy(status = SessionStatus.Idle).isWaitingForFirstFrame())
+    }
+
+    @Test
     fun formatSessionErrorDetailFormatsNonEmptyTechnicalFields() {
         assertNull(formatSessionErrorDetail(null))
 
