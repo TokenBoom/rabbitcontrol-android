@@ -281,6 +281,7 @@
     <string name="home_kicked_title">Server Disconnected</string>
     <string name="home_banner_watch_running">Watch mode active</string>
     <string name="home_banner_control_running">Remote session active</string>
+    <string name="home_banner_tools_running">Tools-only session active</string>
     <string name="home_return_desktop">Resume</string>
     <string name="home_server_count_suffix"> · %1$d</string>
     <string name="home_filter_all">All %1$d</string>

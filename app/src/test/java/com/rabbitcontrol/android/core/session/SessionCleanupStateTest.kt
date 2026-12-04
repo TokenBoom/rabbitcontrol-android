@@ -117,6 +117,17 @@ class SessionCleanupStateTest {
     }
 
     @Test
+    fun desktopEntryResumesVideoOnlyForLiveSessionsWithoutVideo() {
+        val streaming = ActiveSessionState(status = SessionStatus.Streaming)
+        val toolsOnly = streaming.copy(toolsOnly = true)
+        assertTrue(toolsOnly.needsDesktopMedia())
+        assertTrue(streaming.copy(mediaPaused = true).needsDesktopMedia())
+        assertFalse(streaming.needsDesktopMedia())
+        assertFalse(toolsOnly.copy(status = SessionStatus.Connecting("connecting", "Connecting")).needsDesktopMedia())
+        assertFalse(toolsOnly.copy(status = SessionStatus.Ended("Ended")).needsDesktopMedia())
+    }
+
+    @Test
     fun formatSessionErrorDetailFormatsNonEmptyTechnicalFields() {
         assertNull(formatSessionErrorDetail(null))
 

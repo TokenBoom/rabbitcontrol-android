@@ -31,6 +31,7 @@ import com.rabbitcontrol.android.core.i18n.AppLocaleManager
 import com.rabbitcontrol.android.core.i18n.AppStrings
 import com.rabbitcontrol.android.core.input.ScancodeMapper
 import com.rabbitcontrol.android.core.session.SessionStatus
+import com.rabbitcontrol.android.core.session.needsDesktopMedia
 import com.rabbitcontrol.android.session.Core
 import com.rabbitcontrol.android.ui.components.AppLockOverlay
 import com.rabbitcontrol.android.ui.components.RabbitToast
@@ -60,6 +61,12 @@ class SessionActivity : FragmentActivity() {
 
         setContent {
             val prefs by viewModel.prefs.collectAsStateWithLifecycle()
+            val session by viewModel.sessionState.collectAsStateWithLifecycle()
+            val appLock by appLockStore.state.collectAsStateWithLifecycle()
+            val resumeDesktopMedia = !appLock.locked && session.needsDesktopMedia()
+            LaunchedEffect(resumeDesktopMedia) {
+                if (resumeDesktopMedia) viewModel.upgradeToDesktop()
+            }
             val isTabletDevice = resources.configuration.smallestScreenWidthDp >= 600
             LaunchedEffect(prefs.orientationPref, isTabletDevice) {
                 requestedOrientation = if (isTabletDevice) {

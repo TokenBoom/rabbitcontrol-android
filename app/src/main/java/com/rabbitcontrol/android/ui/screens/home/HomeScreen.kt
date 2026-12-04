@@ -128,6 +128,7 @@ import com.rabbitcontrol.android.core.i18n.AppLocaleManager
 import com.rabbitcontrol.android.core.i18n.AppStrings
 import com.rabbitcontrol.android.core.nativebridge.RemoteDevice
 import com.rabbitcontrol.android.core.nativebridge.UpnpState
+import com.rabbitcontrol.android.core.session.ActiveSessionState
 import com.rabbitcontrol.android.core.session.SessionStatus
 import com.rabbitcontrol.android.core.update.AppUpdateManager
 import com.rabbitcontrol.android.core.update.AppUpdateUiState
@@ -300,17 +301,7 @@ fun HomeScreen(
                         .fillMaxSize()
                         .padding(innerPadding),
                 ) {
-                    if (activeSession.status is SessionStatus.Streaming || activeSession.status is SessionStatus.Connecting) {
-                        ActiveSessionBanner(
-                            deviceName = activeSession.deviceName.ifBlank { activeSession.targetId },
-                            subtitle = if (activeSession.watchOnly) {
-                                stringResource(R.string.home_banner_watch_running)
-                            } else {
-                                stringResource(R.string.home_banner_control_running)
-                            },
-                            onClick = onReturnToDesktop,
-                        )
-                    }
+                    ActiveSessionBanner(activeSession, onClick = onReturnToDesktop)
 
                     when (selectedTab) {
                         HomeTab.Devices -> DevicesTab(
@@ -404,17 +395,7 @@ fun HomeScreen(
                         .weight(1f)
                         .fillMaxHeight(),
                 ) {
-                    if (activeSession.status is SessionStatus.Streaming || activeSession.status is SessionStatus.Connecting) {
-                        ActiveSessionBanner(
-                            deviceName = activeSession.deviceName.ifBlank { activeSession.targetId },
-                            subtitle = if (activeSession.watchOnly) {
-                                stringResource(R.string.home_banner_watch_running)
-                            } else {
-                                stringResource(R.string.home_banner_control_running)
-                            },
-                            onClick = onReturnToDesktop,
-                        )
-                    }
+                    ActiveSessionBanner(activeSession, onClick = onReturnToDesktop)
 
                     when (selectedTab) {
                         HomeTab.Devices -> DevicesTab(
@@ -447,7 +428,18 @@ fun HomeScreen(
 }
 
 @Composable
-private fun ActiveSessionBanner(deviceName: String, subtitle: String, onClick: () -> Unit) {
+private fun ActiveSessionBanner(session: ActiveSessionState, onClick: () -> Unit) {
+    if (session.status !is SessionStatus.Streaming && session.status !is SessionStatus.Connecting) return
+    val toolsSession = session.toolsOnly || session.mediaPaused
+    val deviceName = session.deviceName.ifBlank { session.targetId }
+    val subtitle = stringResource(
+        when {
+            toolsSession -> R.string.home_banner_tools_running
+            session.watchOnly -> R.string.home_banner_watch_running
+            else -> R.string.home_banner_control_running
+        },
+    )
+    val actionLabel = stringResource(if (toolsSession) R.string.detail_enter_desktop else R.string.home_return_desktop)
     val palette = LocalRabbitPalette.current
     Surface(
         modifier = Modifier
@@ -483,7 +475,7 @@ private fun ActiveSessionBanner(deviceName: String, subtitle: String, onClick: (
                     .background(Color.White.copy(alpha = 0.18f))
                     .padding(horizontal = 10.dp, vertical = 5.dp),
             ) {
-                Text(stringResource(R.string.home_return_desktop), color = Color.White, fontWeight = FontWeight.Medium, fontSize = 12.sp)
+                Text(actionLabel, color = Color.White, fontWeight = FontWeight.Medium, fontSize = 12.sp)
             }
         }
     }

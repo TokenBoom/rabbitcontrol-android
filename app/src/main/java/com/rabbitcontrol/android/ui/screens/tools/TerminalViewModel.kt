@@ -174,9 +174,9 @@ class TerminalViewModel(
     }
 
     override fun onCleared() {
-        if (_sessions.value.isEmpty()) {
-            terminalListSessionId?.let(sessionManager::releaseTerminalListSession)
-        }
+        // The list can contain detached PTYs owned by the host. Only creating or attaching a
+        // terminal here transfers ownership of this connection away from the list.
+        terminalListSessionId?.let(sessionManager::releaseTerminalListSession)
         super.onCleared()
     }
 
