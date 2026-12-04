@@ -14,6 +14,24 @@ All notable user-facing changes to **RabbitControl Android** are documented in t
 
 ---
 
+## [v0.2.9] - 2026-12-04
+
+This release bundles core `v0.2.44` and improves sessions, terminal tools, device information, and file transfer to Android hosts.
+
+### Changed & Added
+- Bundle `rabbitcontrol-core v0.2.44` with session takeover and connectivity improvements.
+- Support taking over an existing session on an owned device (#21), and report Android hardware and system information (#23).
+- Add local and remote terminal font selection (#22), and improve the tools-only session card and exit behavior (#20).
+- Add a debug logging switch and export, and restore the single-line session HUD, connection status, and inline frame-rate choices.
+
+### Fixed
+- Fix a blank desktop and zero frame rate after browsing terminals and returning to the desktop.
+- Fix permission errors caused by opening the filesystem root for Android host file transfers. The default is now an app-specific transfer directory.
+- Improve device presence and session state synchronization and disconnect handling.
+- Update the app version to `0.2.9` (`versionCode = 11`).
+
+---
+
 ## [v0.2.8] - 2026-12-03
 
 This release upgrades the bundled core engine to `rabbitcontrol-core v0.2.35`, adds real-time Android `ConnectivityManager` network interface snapshot reporting (`#16`), stabilizes host screen encoding & input latency (`#9`), overhauls accessibility keyboard editing across Compose/WebView apps (`#10`), adds two-tier host wallpaper preview capture (`#11`), and bumps the APK version to `0.2.8`.
