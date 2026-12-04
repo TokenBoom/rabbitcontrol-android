@@ -2,11 +2,14 @@ package com.rabbitcontrol.android.core.nativebridge
 
 import android.content.Context
 import android.os.Build
+import android.os.Environment
+import android.system.Os
 import android.util.Log
 import com.rabbitcontrol.android.core.data.InteractionPrefsStore
 import com.rabbitcontrol.android.core.data.ProxyConfigStore
 import com.rabbitcontrol.android.core.session.NetworkInterfaceSnapshotMonitor
 import com.rabbitcontrol.android.session.Core
+import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
@@ -46,6 +49,8 @@ internal object NativeRuntimeBootstrap {
     private fun doInit(appContext: Context) {
         try {
             NativeLibraryLoader.bindApplication(appContext)
+            runCatching { configureHostFileTransferHome(appContext) }
+                .onFailure { Log.w("RC_DIAG", "Could not configure host file transfer directory", it) }
             val rawInfo = runCatching { Core.coreInfo() }.getOrNull()
             val deviceName = Build.MODEL?.takeIf { it.isNotBlank() } ?: "Android"
             val deviceKey = DeviceKeyProvider.resolveStableDeviceKey(appContext).orEmpty()
@@ -66,4 +71,20 @@ internal object NativeRuntimeBootstrap {
             latch.countDown()
         }
     }
+
+    private fun configureHostFileTransferHome(context: Context) {
+        val externalDir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
+            ?.let { File(it, "FileTransfer") }
+        val directory = externalDir?.takeIf { isWritableDirectory(it) }
+            ?: File(context.filesDir, "host_file_transfer")
+        check(isWritableDirectory(directory)) { "Cannot create the host file transfer directory" }
+
+        // The native file service uses HOME for a directory request without a path
+        // and for uploads without a destination. Android's default HOME is `/`.
+        // Keep the transfer directory separate from native config (RC_CONFIG_DIR).
+        Os.setenv("HOME", directory.absolutePath, true)
+    }
+
+    private fun isWritableDirectory(directory: File): Boolean =
+        (directory.isDirectory || directory.mkdirs()) && directory.canWrite()
 }
