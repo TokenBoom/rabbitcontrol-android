@@ -14,6 +14,22 @@
 
 ---
 
+## [v0.2.11] - 2026-12-04
+
+本次更新内置 `rabbitcontrol-android-media v0.2.50`（基于 `rabbitcontrol-core v0.2.50`），重构安卓被控端无障碍滚轮与拖拽手势注入架构，彻底解决 macOS 控制安卓端时滚轮卡顿不可用与滑动不够丝滑的问题。
+
+### 改进与新增
+- 内置签名版 `rabbitcontrol-android-media v0.2.50` 原生内核（`coreVersion = 0.2.50`、`abiVersion = 2`），包含高频 `MouseMove` / `MouseWheel` 队列原地合并、像素滚轮亚行累加与主轴过滤，以及横向滚轮方向统一（#41、#42）。
+- 新增纯 Kotlin 手势状态机 `AccessibilityGestureController` 及完整单元测试，统一管理滚轮持续续接、拖拽多点折线轨迹缓冲与抬手速度保真（#41、#42）。
+
+### 修复
+- 将 `RabbitAccessibilityService` 滚轮注入从逐条派发独立 110ms 手势重构为 `willContinue` + `continueStroke` 持续手势状态机，增加安全内框边距避开 Android 10+ 系统边缘手势区、触边自动重锚（含防误触点击最小位移保护）及 90ms 静止平滑抬手，根除高频 macOS 触控板/滚轮下的 `ACTION_CANCEL` 踩踏卡死（#41、#42）。
+- 修复快速拖拽松手后惯性被 `0.5px / 16ms` 尾段刹死的问题：按松手瞬间快照的滑动速度生成 12ms 速度保真收尾段以恢复原生 Fling 惯性，同时保证慢拖/停顿定格零过冲（#41、#42）。
+- 在 `RabbitAccessibilityService` 单一 `inputHandler` 线程内缓存屏幕尺寸与密度（`onConfigurationChanged` 标脏 + 1 秒兜底刷新），并以单调 `activeToken` 严格隔离拖拽/点击/滚轮异步回调，消除高频 `WindowManager` IPC 与回调串台风险（#41、#42）。
+- 客户端版本升级为 `0.2.11`（`versionCode = 13`）。
+
+---
+
 ## [v0.2.10] - 2026-12-04
 
 本次更新内置 `rabbitcontrol-core v0.2.49`，消除首连 macOS 首帧前裸黑屏观感，稳定横竖屏及布局切换期间的视频舞台复用，并协同修复 macOS 远控安卓端花屏变色拖影问题。

@@ -14,6 +14,22 @@ All notable user-facing changes to **RabbitControl Android** are documented in t
 
 ---
 
+## [v0.2.11] - 2026-12-04
+
+This release bundles `rabbitcontrol-android-media v0.2.50` (built on `rabbitcontrol-core v0.2.50`) and overhauls Android host accessibility touch/scroll gesture injection so macOS trackpad/mouse-wheel scrolling and swipe dragging feel smooth and responsive.
+
+### Changed & Added
+- Bundle signed `rabbitcontrol-android-media v0.2.50` native core (`coreVersion = 0.2.50`, `abiVersion = 2`) with in-queue `MouseMove` / `MouseWheel` coalescing, sub-line `MouseWheelPixel` accumulation with dominant-axis filtering, and unified horizontal scroll sign (#41, #42).
+- Extract a dedicated pure-Kotlin `AccessibilityGestureController` state machine with unit test coverage for continuous wheel gesture chaining, multi-point drag path buffering, and fling-preserving release velocity (#41, #42).
+
+### Fixed
+- Replace per-event discrete 110ms scroll gestures in `RabbitAccessibilityService` with continuous `willContinue` / `continueStroke` scroll chaining, safe interior margins (avoiding Android 10+ edge-navigation zones), seamless edge re-anchoring with anti-phantom-tap guards, and 90ms idle finger lift—eliminating `ACTION_CANCEL` stuttering under high-frequency macOS trackpad/mouse-wheel input (#41, #42).
+- Preserve native Android fling inertia on quick drag releases via velocity-preserving final stroke segments (snapshotted at pointer-up) while keeping slow or paused drags completely free of overshoot (#41, #42).
+- Cache display metrics in `RabbitAccessibilityService` on the dedicated `inputHandler` thread (invalidated via `onConfigurationChanged` with a 1s fallback refresh) and guard gesture callbacks with monotonic tokens to prevent stale callback races (#41, #42).
+- Update the app version to `0.2.11` (`versionCode = 13`).
+
+---
+
 ## [v0.2.10] - 2026-12-04
 
 This release bundles `rabbitcontrol-core v0.2.49`, eliminates the pre-first-frame black screen when connecting to macOS hosts, stabilizes the video stage across orientation/layout transitions, and fixes Android host streaming color & macroblock smearing issues.
