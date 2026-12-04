@@ -14,6 +14,25 @@ All notable user-facing changes to **RabbitControl Android** are documented in t
 
 ---
 
+## [v0.2.10] - 2026-12-04
+
+This release bundles `rabbitcontrol-core v0.2.49`, eliminates the pre-first-frame black screen when connecting to macOS hosts, stabilizes the video stage across orientation/layout transitions, and fixes Android host streaming color & macroblock smearing issues.
+
+### Changed & Added
+- Bundle `rabbitcontrol-core v0.2.49` (including deferred initial pipeline startup, first-frame cold-start decoder draining, and GOP-atomic Android host passthrough queue protection).
+- Gate the remote desktop loading overlay on real first-frame rendering (`firstFrameSeen`) with smooth fade-out and a 5-second timeout fallback (`Refresh Frame` / `View Canvas` / `Reconnect`), while keeping `tools_only` / terminal sessions unaffected (#37).
+- Configure BT.709 Limited-Range SDR color metadata on primary Android host encoder tiers to match macOS Metal rendering, with clean fallback on compatibility tiers.
+- Upgrade GitHub Actions CI and Release workflows to Node 24 action versions (#39).
+
+### Fixed
+- Lock `SessionActivity` screen orientation before `setContent` and unify `NativeVideoStageView` into a single persistent layout slot so orientation, split-trackpad, and sidebar toggles no longer destroy/recreate `SurfaceView` or trigger redundant IDR black flashes (#37).
+- Guard `Surface` attach/detach against stale view callbacks and ensure media diagnostics are polled while waiting for the first frame even when the HUD is hidden (#37).
+- Explicitly separate encoder and decoder entries in `HardwareCodecProbe` JSON output with the `encoder` field and add unit test coverage (#37).
+- Harden Android host encoder CSD handling to preserve combined config+keyframe buffers and require complete `SPS+PPS` (`VPS+SPS+PPS` for HEVC) parameter sets.
+- Update the app version to `0.2.10` (`versionCode = 12`).
+
+---
+
 ## [v0.2.9] - 2026-12-04
 
 This release bundles core `v0.2.44` and improves sessions, terminal tools, device information, and file transfer to Android hosts.
