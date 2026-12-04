@@ -133,6 +133,9 @@ internal fun ActiveSessionState.isDeviceActivelyConnected(deviceId: String): Boo
         negotiated != null &&
         !(toolsOnly || mediaPaused)
 
+internal fun ActiveSessionState.needsDesktopMedia(): Boolean =
+    status is SessionStatus.Streaming && (toolsOnly || mediaPaused)
+
 internal fun ActiveSessionState.withClearedSession(status: SessionStatus): ActiveSessionState =
     copy(
         status = status,
@@ -706,9 +709,14 @@ class SessionManager(
     }
 
     fun upgradeToDesktop() {
-        Core.sendSessionCommand(JSONObject().put("type", "upgrade_to_desktop").toString())
-        lastToolsOnly = false
-        _state.value = _state.value.copy(toolsOnly = false, mediaPaused = false)
+        synchronized(lifecycleLock) {
+            val active = _state.value
+            if (!active.needsDesktopMedia() || appLockStore.state.value.locked) return
+            Core.sendSessionCommand(JSONObject().put("type", "upgrade_to_desktop").toString())
+            terminalListSessionId = null
+            lastToolsOnly = false
+            _state.value = active.copy(toolsOnly = false, mediaPaused = false)
+        }
     }
 
     fun unlockTerminal(password: String, username: String? = null) {
