@@ -14,6 +14,41 @@ All notable user-facing changes to **RabbitControl Android** are documented in t
 
 ---
 
+## [v0.2.11] - 2026-12-04
+
+This release bundles `rabbitcontrol-android-media v0.2.50` (built on `rabbitcontrol-core v0.2.50`) and overhauls Android host accessibility touch/scroll gesture injection so macOS trackpad/mouse-wheel scrolling and swipe dragging feel smooth and responsive.
+
+### Changed & Added
+- Bundle signed `rabbitcontrol-android-media v0.2.50` native core (`coreVersion = 0.2.50`, `abiVersion = 2`) with in-queue `MouseMove` / `MouseWheel` coalescing, sub-line `MouseWheelPixel` accumulation with dominant-axis filtering, and unified horizontal scroll sign (#41, #42).
+- Extract a dedicated pure-Kotlin `AccessibilityGestureController` state machine with unit test coverage for continuous wheel gesture chaining, multi-point drag path buffering, and fling-preserving release velocity (#41, #42).
+
+### Fixed
+- Replace per-event discrete 110ms scroll gestures in `RabbitAccessibilityService` with continuous `willContinue` / `continueStroke` scroll chaining, safe interior margins (avoiding Android 10+ edge-navigation zones), seamless edge re-anchoring with anti-phantom-tap guards, and 90ms idle finger lift—eliminating `ACTION_CANCEL` stuttering under high-frequency macOS trackpad/mouse-wheel input (#41, #42).
+- Preserve native Android fling inertia on quick drag releases via velocity-preserving final stroke segments (snapshotted at pointer-up) while keeping slow or paused drags completely free of overshoot (#41, #42).
+- Cache display metrics in `RabbitAccessibilityService` on the dedicated `inputHandler` thread (invalidated via `onConfigurationChanged` with a 1s fallback refresh) and guard gesture callbacks with monotonic tokens to prevent stale callback races (#41, #42).
+- Update the app version to `0.2.11` (`versionCode = 13`).
+
+---
+
+## [v0.2.10] - 2026-12-04
+
+This release bundles `rabbitcontrol-core v0.2.49`, eliminates the pre-first-frame black screen when connecting to macOS hosts, stabilizes the video stage across orientation/layout transitions, and fixes Android host streaming color & macroblock smearing issues.
+
+### Changed & Added
+- Bundle `rabbitcontrol-core v0.2.49` (including deferred initial pipeline startup, first-frame cold-start decoder draining, and GOP-atomic Android host passthrough queue protection).
+- Gate the remote desktop loading overlay on real first-frame rendering (`firstFrameSeen`) with smooth fade-out and a 5-second timeout fallback (`Refresh Frame` / `View Canvas` / `Reconnect`), while keeping `tools_only` / terminal sessions unaffected (#37).
+- Configure BT.709 Limited-Range SDR color metadata on primary Android host encoder tiers to match macOS Metal rendering, with clean fallback on compatibility tiers.
+- Upgrade GitHub Actions CI and Release workflows to Node 24 action versions (#39).
+
+### Fixed
+- Lock `SessionActivity` screen orientation before `setContent` and unify `NativeVideoStageView` into a single persistent layout slot so orientation, split-trackpad, and sidebar toggles no longer destroy/recreate `SurfaceView` or trigger redundant IDR black flashes (#37).
+- Guard `Surface` attach/detach against stale view callbacks and ensure media diagnostics are polled while waiting for the first frame even when the HUD is hidden (#37).
+- Explicitly separate encoder and decoder entries in `HardwareCodecProbe` JSON output with the `encoder` field and add unit test coverage (#37).
+- Harden Android host encoder CSD handling to preserve combined config+keyframe buffers and require complete `SPS+PPS` (`VPS+SPS+PPS` for HEVC) parameter sets.
+- Update the app version to `0.2.10` (`versionCode = 12`).
+
+---
+
 ## [v0.2.9] - 2026-12-04
 
 This release bundles core `v0.2.44` and improves sessions, terminal tools, device information, and file transfer to Android hosts.

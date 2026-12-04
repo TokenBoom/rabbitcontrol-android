@@ -19,6 +19,7 @@ internal data class HostEncoderProfile(
     val setLowLatency: Boolean,
     val setQpFloor: Boolean,
     val setPriorityRealtime: Boolean,
+    val setColorMetadata: Boolean = false,
 )
 
 internal object HostEncoderConfig {
@@ -55,6 +56,7 @@ internal fun buildHostEncoderFallbackPlan(
                     setLowLatency = sdkInt >= 30 && caps.supportsLowLatency,
                     setQpFloor = sdkInt >= 31,
                     setPriorityRealtime = true,
+                    setColorMetadata = true,
                 ),
             )
             add(
@@ -67,6 +69,7 @@ internal fun buildHostEncoderFallbackPlan(
                     setLowLatency = false,
                     setQpFloor = false,
                     setPriorityRealtime = true,
+                    setColorMetadata = true,
                 ),
             )
             add(
@@ -79,6 +82,7 @@ internal fun buildHostEncoderFallbackPlan(
                     setLowLatency = false,
                     setQpFloor = false,
                     setPriorityRealtime = false,
+                    setColorMetadata = false,
                 ),
             )
         }
@@ -93,6 +97,7 @@ internal fun buildHostEncoderFallbackPlan(
                     setLowLatency = sdkInt >= 30 && caps.supportsLowLatency,
                     setQpFloor = false,
                     setPriorityRealtime = true,
+                    setColorMetadata = true,
                 ),
             )
         }
@@ -106,6 +111,7 @@ internal fun buildHostEncoderFallbackPlan(
                 setLowLatency = false,
                 setQpFloor = false,
                 setPriorityRealtime = false,
+                setColorMetadata = false,
             ),
         )
     }
@@ -120,6 +126,7 @@ internal fun buildHostEncoderFallbackPlan(
             p.setLowLatency,
             p.setQpFloor,
             p.setPriorityRealtime,
+            p.setColorMetadata,
         )
         seen.add(key)
     }

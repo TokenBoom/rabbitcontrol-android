@@ -136,6 +136,9 @@ internal fun ActiveSessionState.isDeviceActivelyConnected(deviceId: String): Boo
 internal fun ActiveSessionState.needsDesktopMedia(): Boolean =
     status is SessionStatus.Streaming && (toolsOnly || mediaPaused)
 
+internal fun ActiveSessionState.isWaitingForFirstFrame(): Boolean =
+    status is SessionStatus.Streaming && !toolsOnly && !mediaPaused && !firstFrameSeen
+
 internal fun ActiveSessionState.withClearedSession(status: SessionStatus): ActiveSessionState =
     copy(
         status = status,
@@ -236,9 +239,12 @@ class SessionManager(
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val lifecycleLock = Any()
+    private val surfaceLock = Any()
+    private var attachedSurface: Surface? = null
     // A native close must finish before a later open can install its handle.
     private val nativeSessionMutex = Mutex()
     private var lifecycleId = 0L
+    private var firstFrameRenderedBaseline = 0L
     private var terminalListSessionId: Long? = null
     private var closingSession: Job? = null
     private var pollJob: Job? = null
@@ -360,6 +366,7 @@ class SessionManager(
             autoBitrateEnabled = true
             lastAutoBitrateSentBps = 0
             lastAdaptiveNoticeKey = null
+            firstFrameRenderedBaseline = 0L
 
             Core.setPreferHardwareDecode(prefs.preferHardwareDecode)
             acquireMulticastLock()
@@ -477,13 +484,60 @@ class SessionManager(
 
     fun attachSurface(surface: Surface) {
         NativeRuntimeBootstrap.ensureReady(context)
-        Core.attachSurface(surface)
+        synchronized(surfaceLock) {
+            if (attachedSurface === surface && surface.isValid) return
+            attachedSurface = surface
+            Core.attachSurface(surface)
+        }
     }
 
-    fun detachSurface() {
+    fun detachSurface(surface: Surface? = null) {
         if (!NativeRuntimeBootstrap.isReady) return
-        Core.detachSurface()
+        synchronized(surfaceLock) {
+            if (surface != null && attachedSurface !== surface) return
+            if (attachedSurface == null) return
+            attachedSurface = null
+            Core.detachSurface()
+        }
     }
+
+    fun reconnectCurrent() {
+        val (target, name, os, pw, forceRelay, watchOnly, toolsOnly) = synchronized(lifecycleLock) {
+            val cur = _state.value
+            val t = lastRequestTarget.ifBlank { cur.targetId }
+            ReconnectParams(
+                targetId = t,
+                deviceName = lastRequestName.ifBlank { cur.deviceName },
+                deviceOs = lastRequestOs.ifBlank { cur.deviceOs },
+                password = lastPassword,
+                forceRelay = lastForceRelay,
+                watchOnly = cur.watchOnly,
+                toolsOnly = cur.toolsOnly,
+            )
+        }
+        if (target.isBlank()) return
+        scope.launch {
+            connect(
+                targetId = target,
+                deviceName = name,
+                deviceOs = os,
+                watchOnly = watchOnly,
+                password = pw,
+                forceRelay = forceRelay,
+                toolsOnly = toolsOnly,
+            )
+        }
+    }
+
+    private data class ReconnectParams(
+        val targetId: String,
+        val deviceName: String,
+        val deviceOs: String,
+        val password: String?,
+        val forceRelay: Boolean,
+        val watchOnly: Boolean,
+        val toolsOnly: Boolean,
+    )
 
     fun onAppBackgrounded(screenLocked: Boolean) {
         val cur = _state.value
@@ -717,7 +771,8 @@ class SessionManager(
             Core.sendSessionCommand(JSONObject().put("type", "upgrade_to_desktop").toString())
             terminalListSessionId = null
             lastToolsOnly = false
-            _state.value = active.copy(toolsOnly = false, mediaPaused = false)
+            firstFrameRenderedBaseline = _media.value.renderedFrames
+            _state.value = active.copy(toolsOnly = false, mediaPaused = false, firstFrameSeen = false)
         }
     }
 
@@ -1036,6 +1091,7 @@ class SessionManager(
         clipboardBridge.stop()
         lastAutoBitrateSentBps = 0
         lastAdaptiveNoticeKey = null
+        firstFrameRenderedBaseline = 0L
         releaseMulticastLock()
         SessionForegroundService.stop(context)
         _portMapRules.value = emptyList()
@@ -1049,7 +1105,9 @@ class SessionManager(
         pollJob = scope.launch {
             while (isActive) {
                 runCatching {
-                    val includeMedia = mediaDiagnosticsVisible || prefsStore.state.value.showHud
+                    val includeMedia = mediaDiagnosticsVisible ||
+                        prefsStore.state.value.showHud ||
+                        _state.value.isWaitingForFirstFrame()
                     val raw = Core.pollSessionUpdates(includeMedia)
                     ensureActive()
                     if (raw != null) {
@@ -1075,13 +1133,17 @@ class SessionManager(
                             synchronized(lifecycleLock) {
                                 if (requestId != lifecycleId) return@let
                                 val rendered = m.optLong("renderedFrames", 0L)
+                                if (rendered < firstFrameRenderedBaseline) {
+                                    firstFrameRenderedBaseline = 0L
+                                }
                                 val cur = _state.value
-                                val firstFrame = cur.firstFrameSeen || rendered > 0L
+                                val firstFrame = cur.firstFrameSeen || rendered > firstFrameRenderedBaseline
                                 val streamCodec = m.optString("streamCodec")
                                 val codecName = m.optString("codecName")
                                 val hardware = m.optBoolean("hardware")
                                 val lowLatency = m.optBoolean("lowLatency")
                                 if (!cur.firstFrameSeen && firstFrame) {
+                                    Log.i("RC_DIAG", "firstFrameSeen renderedFrames=$rendered baseline=$firstFrameRenderedBaseline")
                                     _state.value = cur.copy(firstFrameSeen = true)
                                 }
                                 _media.value = MediaDiagnosticsModel(
@@ -1273,7 +1335,11 @@ class SessionManager(
                     NativeErrorLocalizer.localize(rawReason)
                 }
                 Log.i("RC_DIAG", "sessionUpdate switching reason=$reason")
-                _state.value = _state.value.copy(status = SessionStatus.Switching(reason))
+                val cur = _state.value
+                if (cur.status !is SessionStatus.Switching) {
+                    firstFrameRenderedBaseline = _media.value.renderedFrames
+                }
+                _state.value = cur.copy(status = SessionStatus.Switching(reason), firstFrameSeen = false)
                 scope.launch {
                     delay(1200L)
                     if (_state.value.status is SessionStatus.Switching && lastRequestTarget.isNotBlank()) {
@@ -1297,12 +1363,26 @@ class SessionManager(
                 } else {
                     NativeErrorLocalizer.localize(rawReason)
                 }
-                _state.value = _state.value.copy(
+                val cur = _state.value
+                if (cur.status !is SessionStatus.Reconnecting) {
+                    firstFrameRenderedBaseline = _media.value.renderedFrames
+                }
+                _state.value = cur.copy(
                     status = SessionStatus.Reconnecting(attempt, maxAttempts, reason),
+                    firstFrameSeen = false,
                 )
             }
             "media_state" -> if (data != null) {
-                _state.value = _state.value.copy(mediaPaused = data.optBoolean("paused", false))
+                val cur = _state.value
+                val paused = data.optBoolean("paused", false)
+                val resumedFromPaused = cur.mediaPaused && !paused
+                if (resumedFromPaused) {
+                    firstFrameRenderedBaseline = _media.value.renderedFrames
+                }
+                _state.value = cur.copy(
+                    mediaPaused = paused,
+                    firstFrameSeen = if (resumedFromPaused) false else cur.firstFrameSeen,
+                )
             }
             "media_resumed" -> if (data != null) {
                 val cur = _state.value
@@ -1312,9 +1392,14 @@ class SessionManager(
                     height = data.optInt("height").takeIf { it > 0 } ?: cur.negotiated.height,
                     fps = data.optInt("fps").takeIf { it > 0 } ?: cur.negotiated.fps,
                 )
+                val wasWaitingToResume = cur.toolsOnly || cur.mediaPaused
+                if (wasWaitingToResume) {
+                    firstFrameRenderedBaseline = _media.value.renderedFrames
+                }
                 _state.value = cur.copy(
                     mediaPaused = false,
                     toolsOnly = false,
+                    firstFrameSeen = if (wasWaitingToResume) false else cur.firstFrameSeen,
                     negotiated = nextNeg,
                 )
             }

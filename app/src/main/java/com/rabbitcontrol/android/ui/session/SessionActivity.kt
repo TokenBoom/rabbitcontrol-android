@@ -19,6 +19,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.rabbitcontrol.android.error.RcErrorAction
@@ -26,6 +27,7 @@ import com.rabbitcontrol.android.MainActivity
 import com.rabbitcontrol.android.R
 import com.rabbitcontrol.android.core.data.AppLockStore
 import com.rabbitcontrol.android.core.data.DeviceToolKind
+import com.rabbitcontrol.android.core.data.InteractionPrefsStore
 import com.rabbitcontrol.android.core.data.OrientationPreference
 import com.rabbitcontrol.android.core.i18n.AppLocaleManager
 import com.rabbitcontrol.android.core.i18n.AppStrings
@@ -41,9 +43,23 @@ import com.rabbitcontrol.android.ui.theme.RabbitTheme
 import org.koin.android.ext.android.inject
 import org.koin.androidx.viewmodel.ext.android.viewModel
 
+internal fun resolveRequestedOrientation(
+    pref: OrientationPreference,
+    isTabletDevice: Boolean,
+): Int = if (isTabletDevice) {
+    ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+} else {
+    when (pref) {
+        OrientationPreference.AutoSensor -> ActivityInfo.SCREEN_ORIENTATION_SENSOR
+        OrientationPreference.LandscapeFirst -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        OrientationPreference.PortraitTrackpad -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+    }
+}
+
 class SessionActivity : FragmentActivity() {
     private val viewModel: SessionViewModel by viewModel()
     private val appLockStore: AppLockStore by inject()
+    private val prefsStore: InteractionPrefsStore by inject()
 
     override fun attachBaseContext(newBase: Context) {
         super.attachBaseContext(AppLocaleManager.wrapContext(newBase))
@@ -51,6 +67,10 @@ class SessionActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        applyRequestedOrientation(
+            pref = prefsStore.state.value.orientationPref,
+            isTabletDevice = resources.configuration.smallestScreenWidthDp >= 600,
+        )
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         if (Build.VERSION.SDK_INT >= 30) {
             window.setDecorFitsSystemWindows(false)
@@ -67,17 +87,9 @@ class SessionActivity : FragmentActivity() {
             LaunchedEffect(resumeDesktopMedia) {
                 if (resumeDesktopMedia) viewModel.upgradeToDesktop()
             }
-            val isTabletDevice = resources.configuration.smallestScreenWidthDp >= 600
+            val isTabletDevice = LocalConfiguration.current.smallestScreenWidthDp >= 600
             LaunchedEffect(prefs.orientationPref, isTabletDevice) {
-                requestedOrientation = if (isTabletDevice) {
-                    ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-                } else {
-                    when (prefs.orientationPref) {
-                        OrientationPreference.AutoSensor -> ActivityInfo.SCREEN_ORIENTATION_SENSOR
-                        OrientationPreference.LandscapeFirst -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-                        OrientationPreference.PortraitTrackpad -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-                    }
-                }
+                applyRequestedOrientation(prefs.orientationPref, isTabletDevice)
             }
             RabbitTheme(darkTheme = true) {
                 Box(modifier = Modifier.fillMaxSize()) {
@@ -157,7 +169,8 @@ class SessionActivity : FragmentActivity() {
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        val isStreaming = viewModel.sessionState.value.status is SessionStatus.Streaming
+        val isStreaming = viewModel.sessionState.value.status is SessionStatus.Streaming &&
+            !viewModel.isFirstFrameOverlayActive()
         if (isStreaming &&
             !viewModel.drawerOpen.value &&
             event.keyCode != KeyEvent.KEYCODE_BACK &&
@@ -192,6 +205,13 @@ class SessionActivity : FragmentActivity() {
             }
         }
         return super.dispatchKeyEvent(event)
+    }
+
+    private fun applyRequestedOrientation(pref: OrientationPreference, isTabletDevice: Boolean) {
+        val target = resolveRequestedOrientation(pref, isTabletDevice)
+        if (requestedOrientation != target) {
+            requestedOrientation = target
+        }
     }
 
     private fun applyImmersiveBars() {

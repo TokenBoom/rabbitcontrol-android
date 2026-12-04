@@ -27,7 +27,7 @@ import kotlin.math.roundToInt
 class NativeVideoStageView(
     context: Context,
     private val onSurfaceReady: (Surface) -> Unit,
-    private val onSurfaceLost: () -> Unit,
+    private val onSurfaceLost: (Surface) -> Unit,
 ) : FrameLayout(context), SurfaceHolder.Callback {
 
     val surfaceView: SurfaceView = SurfaceView(context)
@@ -288,7 +288,8 @@ class NativeVideoStageView(
     }
 
     override fun surfaceDestroyed(holder: SurfaceHolder) {
-        onSurfaceLost()
+        Log.d("RC_DIAG", "NativeVideoStageView surfaceDestroyed")
+        onSurfaceLost(holder.surface)
     }
 
     private fun applySurfaceFrameRate() {

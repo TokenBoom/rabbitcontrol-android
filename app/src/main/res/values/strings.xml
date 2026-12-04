@@ -118,6 +118,9 @@
     <string name="session_stage_connecting">Performing secure handshake…</string>
     <string name="session_stage_welcome">Negotiating quality &amp; permissions…</string>
     <string name="session_stage_first_frame">Waiting for first video frame…</string>
+    <string name="session_first_frame_slow_hint">Still waiting for video from the remote screen. The host display may be sleeping or idle.</string>
+    <string name="session_first_frame_refresh">Refresh Frame</string>
+    <string name="session_first_frame_dismiss">View Canvas</string>
     <string name="session_stage_default">Connecting…</string>
     <string name="session_err_cancelled">Connection cancelled</string>
     <string name="session_err_connect_failed">Failed to establish connection</string>

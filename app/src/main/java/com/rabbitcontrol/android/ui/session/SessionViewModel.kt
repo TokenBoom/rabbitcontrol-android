@@ -22,6 +22,7 @@ import com.rabbitcontrol.android.core.nativebridge.MediaDiagnosticsModel
 import com.rabbitcontrol.android.core.session.ActiveSessionState
 import com.rabbitcontrol.android.core.session.ClipboardSyncBridge
 import com.rabbitcontrol.android.core.session.SessionManager
+import com.rabbitcontrol.android.core.session.isWaitingForFirstFrame
 import com.rabbitcontrol.android.session.Core
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
@@ -81,8 +82,23 @@ class SessionViewModel(
     private val _keymapEditing = MutableStateFlow(false)
     val keymapEditing: StateFlow<Boolean> = _keymapEditing.asStateFlow()
 
+    private val _firstFrameOverlayDismissed = MutableStateFlow(false)
+    val firstFrameOverlayDismissed: StateFlow<Boolean> = _firstFrameOverlayDismissed.asStateFlow()
+
+    fun dismissFirstFrameOverlay() {
+        _firstFrameOverlayDismissed.value = true
+    }
+
+    fun resetFirstFrameOverlayDismissed() {
+        _firstFrameOverlayDismissed.value = false
+    }
+
+    fun isFirstFrameOverlayActive(): Boolean =
+        sessionState.value.isWaitingForFirstFrame() && !_firstFrameOverlayDismissed.value
+
     fun attachSurface(surface: Surface) = sessionManager.attachSurface(surface)
-    fun detachSurface() = sessionManager.detachSurface()
+    fun detachSurface(surface: Surface? = null) = sessionManager.detachSurface(surface)
+    fun reconnectCurrent() = sessionManager.reconnectCurrent()
 
     fun onForeground() = sessionManager.onAppForegrounded()
     fun onBackground(screenLocked: Boolean) {

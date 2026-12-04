@@ -118,6 +118,9 @@
     <string name="session_stage_connecting">正在建立安全握手…</string>
     <string name="session_stage_welcome">正在协商画质与权限…</string>
     <string name="session_stage_first_frame">等待首帧画面…</string>
+    <string name="session_first_frame_slow_hint">暂未收到远端画面，被控端屏幕可能处于休眠或静默状态</string>
+    <string name="session_first_frame_refresh">刷新画面</string>
+    <string name="session_first_frame_dismiss">查看画布</string>
     <string name="session_stage_default">正在连接…</string>
     <string name="session_err_cancelled">连接已取消</string>
     <string name="session_err_connect_failed">连接建立失败</string>

@@ -125,7 +125,7 @@ class HostScreenEncoder(
                 "RC_DIAG",
                 "HostScreenEncoder started ${w}x${h}@${targetFps}fps bitrate=$targetBitrate codec=$resolvedCodec " +
                     "tier=${chosenProfile.tierName} mode=${chosenProfile.bitrateMode} gop=${chosenProfile.iFrameIntervalSec}s " +
-                    "ll=${chosenProfile.setLowLatency} qp=${chosenProfile.setQpFloor}",
+                    "ll=${chosenProfile.setLowLatency} qp=${chosenProfile.setQpFloor} color=${chosenProfile.setColorMetadata}",
             )
         }
     }
@@ -207,6 +207,11 @@ class HostScreenEncoder(
                 }
                 if (profile.setPriorityRealtime) {
                     setInteger(MediaFormat.KEY_PRIORITY, 0)
+                }
+                if (profile.setColorMetadata) {
+                    setInteger(MediaFormat.KEY_COLOR_STANDARD, MediaFormat.COLOR_STANDARD_BT709)
+                    setInteger(MediaFormat.KEY_COLOR_RANGE, MediaFormat.COLOR_RANGE_LIMITED)
+                    setInteger(MediaFormat.KEY_COLOR_TRANSFER, MediaFormat.COLOR_TRANSFER_SDR_VIDEO)
                 }
             }
 
@@ -359,6 +364,19 @@ class HostScreenEncoder(
                 break
             }
             if (idx < 0) {
+                if (idx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                    runCatching {
+                        val outFmt = enc.outputFormat
+                        val std = if (outFmt.containsKey(MediaFormat.KEY_COLOR_STANDARD)) outFmt.getInteger(MediaFormat.KEY_COLOR_STANDARD) else -1
+                        val range = if (outFmt.containsKey(MediaFormat.KEY_COLOR_RANGE)) outFmt.getInteger(MediaFormat.KEY_COLOR_RANGE) else -1
+                        val transfer = if (outFmt.containsKey(MediaFormat.KEY_COLOR_TRANSFER)) outFmt.getInteger(MediaFormat.KEY_COLOR_TRANSFER) else -1
+                        Log.i(
+                            "RC_DIAG",
+                            "HostScreenEncoder outputFormat mime=${outFmt.getString(MediaFormat.KEY_MIME)} " +
+                                "colorStandard=$std colorRange=$range colorTransfer=$transfer",
+                        )
+                    }
+                }
                 val nowMs = SystemClock.elapsedRealtime()
                 synchronized(lock) {
                     if (codec === enc) {
@@ -380,10 +398,10 @@ class HostScreenEncoder(
                         buf.get(bytes)
 
                         val isConfig = (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0
-                        if (isConfig) {
+                        val isKeyframe = (info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0
+                        if (isConfig && !isKeyframe) {
                             csdBuffer = bytes
                         } else {
-                            val isKeyframe = (info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0
                             val nowMs = SystemClock.elapsedRealtime()
                             synchronized(lock) {
                                 if (codec === enc) {
@@ -481,35 +499,11 @@ class HostScreenEncoder(
 
     private fun prependCsdIfMissing(frame: ByteArray, hevc: Boolean): ByteArray {
         val csd = csdBuffer ?: return frame
-        if (containsParameterSets(frame, hevc)) return frame
+        if (containsCompleteParameterSets(frame, hevc)) return frame
         val out = ByteArray(csd.size + frame.size)
         System.arraycopy(csd, 0, out, 0, csd.size)
         System.arraycopy(frame, 0, out, csd.size, frame.size)
         return out
-    }
-
-    private fun containsParameterSets(data: ByteArray, hevc: Boolean): Boolean {
-        var i = 0
-        while (i + 4 < data.size) {
-            val prefixLen = when {
-                data[i] == 0.toByte() && data[i + 1] == 0.toByte() && data[i + 2] == 0.toByte() && data[i + 3] == 1.toByte() -> 4
-                data[i] == 0.toByte() && data[i + 1] == 0.toByte() && data[i + 2] == 1.toByte() -> 3
-                else -> 0
-            }
-            if (prefixLen == 0) {
-                i += 1
-                continue
-            }
-            val nal = data[i + prefixLen].toInt() and 0xFF
-            if (hevc) {
-                val nalType = (nal shr 1) and 0x3F
-                if (nalType in 32..34) return true // VPS/SPS/PPS
-            } else if ((nal and 0x1F) == 7 || (nal and 0x1F) == 8) {
-                return true // H.264 SPS/PPS
-            }
-            i += prefixLen + 1
-        }
-        return false
     }
 
     private companion object {
@@ -518,4 +512,45 @@ class HostScreenEncoder(
         const val IDR_MIN_INTERVAL_MS = 350L
         const val STATS_LOG_INTERVAL_MS = 5_000L
     }
+}
+
+internal fun containsCompleteParameterSets(data: ByteArray, hevc: Boolean): Boolean {
+    var hasVps = false
+    var hasSps = false
+    var hasPps = false
+    var i = 0
+    while (i + 3 < data.size) {
+        val prefixLen = when {
+            i + 4 < data.size &&
+                data[i] == 0.toByte() &&
+                data[i + 1] == 0.toByte() &&
+                data[i + 2] == 0.toByte() &&
+                data[i + 3] == 1.toByte() -> 4
+            data[i] == 0.toByte() &&
+                data[i + 1] == 0.toByte() &&
+                data[i + 2] == 1.toByte() -> 3
+            else -> 0
+        }
+        if (prefixLen == 0) {
+            i += 1
+            continue
+        }
+        val nal = data[i + prefixLen].toInt() and 0xFF
+        if (hevc) {
+            when ((nal shr 1) and 0x3F) {
+                32 -> hasVps = true
+                33 -> hasSps = true
+                34 -> hasPps = true
+            }
+            if (hasVps && hasSps && hasPps) return true
+        } else {
+            when (nal and 0x1F) {
+                7 -> hasSps = true
+                8 -> hasPps = true
+            }
+            if (hasSps && hasPps) return true
+        }
+        i += prefixLen + 1
+    }
+    return false
 }
