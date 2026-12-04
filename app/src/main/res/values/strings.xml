@@ -970,8 +970,9 @@
     <string name="device_rename_success">Device renamed</string>
     <string name="device_rename_empty_err">Device alias cannot be empty</string>
 
-    <string name="detail_tools_session_active">Tools-only session active</string>
-    <string name="detail_tools_session_sub">Connected without desktop video stream</string>
+    <string name="detail_tools_session_title">Tools-only session</string>
+    <string name="detail_tools_session_running">Active</string>
+    <string name="detail_tools_session_sub">Desktop video is off</string>
     <string name="detail_clear_term_pw">Clear Saved Terminal Password</string>
     <string name="detail_cleared_term_pw">Saved terminal password cleared</string>
 
