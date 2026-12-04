@@ -970,8 +970,9 @@
     <string name="device_rename_success">裝置備註已更新</string>
     <string name="device_rename_empty_err">裝置備註名稱不能為空</string>
 
-    <string name="detail_tools_session_active">純工具工作階段執行中</string>
-    <string name="detail_tools_session_sub">目前僅啟用工具通道，尚未擷取桌面畫面串流</string>
+    <string name="detail_tools_session_title">純工具工作階段</string>
+    <string name="detail_tools_session_running">執行中</string>
+    <string name="detail_tools_session_sub">桌面畫面未開啟</string>
     <string name="detail_clear_term_pw">清除已記住的終端機系統密碼</string>
     <string name="detail_cleared_term_pw">已清除記住的終端機系統密碼</string>
 

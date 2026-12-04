@@ -8,6 +8,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -356,50 +358,10 @@ fun DeviceDetailScreen(
                 }
 
                 if (isCurrentToolsOnly) {
-                    RabbitCard(
-                        modifier = Modifier.fillMaxWidth(),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
-                    ) {
-                        Column {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                Icon(Icons.Rounded.Terminal, null, tint = palette.primaryText, modifier = Modifier.size(20.dp))
-                                Column {
-                                    Text(
-                                        stringResource(R.string.detail_tools_session_active),
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = palette.text,
-                                    )
-                                    Text(
-                                        stringResource(R.string.detail_tools_session_sub),
-                                        fontSize = 11.sp,
-                                        color = palette.muted,
-                                    )
-                                }
-                            }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.End,
-                            ) {
-                                TextButton(onClick = { showDisconnectToolsConfirm = true }) {
-                                    Text(stringResource(R.string.session_disconnect_confirm), color = palette.danger)
-                                }
-                                TextButton(
-                                    onClick = { viewModel.upgradeActiveSessionToDesktop { onEnterDesktop(false) } },
-                                ) {
-                                    Text(
-                                        stringResource(R.string.detail_enter_desktop),
-                                        color = palette.primaryText,
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontSize = 13.sp,
-                                    )
-                                }
-                            }
-                        }
-                    }
+                    ToolsSessionCard(
+                        onDisconnect = { showDisconnectToolsConfirm = true },
+                        onEnterDesktop = { viewModel.upgradeActiveSessionToDesktop { onEnterDesktop(false) } },
+                    )
                 }
 
                 // 2x2 Quick Tools Grid
@@ -898,6 +860,94 @@ fun DeviceDetailScreen(
                 onValueChange = { aliasDraft = it },
                 placeholder = stringResource(R.string.device_rename_hint),
             )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ToolsSessionCard(
+    onDisconnect: () -> Unit,
+    onEnterDesktop: () -> Unit,
+) {
+    val palette = LocalRabbitPalette.current
+    RabbitCard(
+        modifier = Modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(
+            start = RabbitSpacing.Lg,
+            top = RabbitSpacing.Md,
+            end = RabbitSpacing.Lg,
+            bottom = RabbitSpacing.Xs,
+        ),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(RabbitSpacing.Md),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(RoundedCornerShape(RabbitRadius.Sm))
+                    .background(palette.primarySoft),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Terminal,
+                    contentDescription = null,
+                    tint = palette.primaryText,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.detail_tools_session_title),
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = palette.text,
+                )
+                Text(
+                    text = stringResource(R.string.detail_tools_session_sub),
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp,
+                    color = palette.muted,
+                )
+            }
+            RabbitStatusPill(
+                label = stringResource(R.string.detail_tools_session_running),
+                tone = StatusTone.Primary,
+                modifier = Modifier.align(Alignment.Top),
+            )
+        }
+
+        FlowRow(
+            modifier = Modifier.fillMaxWidth().padding(top = RabbitSpacing.Xs),
+            horizontalArrangement = Arrangement.spacedBy(RabbitSpacing.Sm, Alignment.End),
+        ) {
+            TextButton(
+                onClick = onDisconnect,
+                colors = ButtonDefaults.textButtonColors(contentColor = palette.danger),
+            ) {
+                Text(stringResource(R.string.session_disconnect_confirm), fontSize = 13.sp)
+            }
+            TextButton(
+                onClick = onEnterDesktop,
+                shape = RoundedCornerShape(RabbitRadius.Pill),
+                colors = ButtonDefaults.textButtonColors(
+                    containerColor = palette.primarySoft,
+                    contentColor = palette.primaryText,
+                ),
+            ) {
+                Text(
+                    text = stringResource(R.string.detail_enter_desktop),
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Spacer(Modifier.width(RabbitSpacing.Xs))
+                Icon(Icons.AutoMirrored.Rounded.ArrowForward, null, modifier = Modifier.size(16.dp))
+            }
         }
     }
 }
