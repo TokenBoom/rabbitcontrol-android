@@ -43,7 +43,7 @@ chmod +x scripts/gen-core-signing-key.sh
   1. 在 [`TokenBoom/rabbitcontrol-core`](https://github.com/TokenBoom/rabbitcontrol-core) 打 `v*` Tag 或触发发布工作流；
   2. `core` 流水线派发至 [`TokenBoom/rabbitcontrol-android-media`](https://github.com/TokenBoom/rabbitcontrol-android-media) 编译 `arm64-v8a` `.so`、生成 `core-manifest.json` 并使用组织级 `CORE_SIGNING_PRIVATE_KEY_PEM` 签名，回传产物至 `rabbitcontrol-core` Release；
   3. Android 端（[CoreUpdateManager.kt](../app/src/main/java/com/rabbitcontrol/android/core/update/CoreUpdateManager.kt)）优先从 `https://github.com/TokenBoom/rabbitcontrol-core/releases/latest/download/release-manifest.json` 获取更新；
-  4. 构建 Android APK 时执行 `./scripts/fetch-core-android.sh`。默认拉取 `TokenBoom/rabbitcontrol-android-media` 的签名产物 `android-v0.2.43-terminal-fonts.1`，它基于 Core `v0.2.43` 并包含终端字体 JNI。可通过 `RC_CORE_TAG` 指定 Core 发布版本，或用 `RC_LOCAL_ANDROID_SO=/path/to/librabbitcontrol_android.so` 本地联调。
+  4. 构建 Android APK 时执行 `./scripts/fetch-core-android.sh`。默认拉取 `TokenBoom/rabbitcontrol-android-media` 的签名产物 `android-v0.2.44-device-metadata.2`，它基于正式 Core `v0.2.44` 并包含终端字体与设备硬件信息 JNI。设备注册时沿用 Core 的 REST 和信令 `register` 上报。可通过 `RC_CORE_TAG` 指定 Core 发布版本，或用 `RC_LOCAL_ANDROID_SO=/path/to/librabbitcontrol_android.so` 本地联调。
 
 ---
 

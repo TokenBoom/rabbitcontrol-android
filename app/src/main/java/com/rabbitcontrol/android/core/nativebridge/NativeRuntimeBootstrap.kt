@@ -50,6 +50,7 @@ internal object NativeRuntimeBootstrap {
             val deviceName = Build.MODEL?.takeIf { it.isNotBlank() } ?: "Android"
             val deviceKey = DeviceKeyProvider.resolveStableDeviceKey(appContext).orEmpty()
             val codecsJson = HardwareCodecProbe.probeCodecCandidatesJson()
+            runCatching { DeviceHardwareProbe.publish(appContext) }
             Core.initRuntime(appContext.filesDir.absolutePath, deviceName, deviceKey, codecsJson)
             runCatching { NetworkInterfaceSnapshotMonitor.pushSnapshotNow(appContext, force = true) }
             ProxyConfigStore(appContext).applySavedOnStartup()

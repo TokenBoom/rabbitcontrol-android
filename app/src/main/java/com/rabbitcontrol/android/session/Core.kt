@@ -18,6 +18,7 @@ internal object Core {
     external fun requestWol(deviceId: String): String
     external fun getUpnpStatus(): String
     external fun setUpnpEnabled(enabled: Boolean): String
+    external fun setDeviceHardwareInfo(cpuModel: String?, memoryMb: Long, osVersion: String, gpuModel: String?)
 
     external fun initRuntime(
         filesDir: String,
