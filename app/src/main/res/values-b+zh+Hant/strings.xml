@@ -389,6 +389,10 @@
     <string name="detail_unbind_confirm">確認解除</string>
     <string name="detail_unbind_success">已解除綁定裝置</string>
     <string name="detail_err_connect_failed">連線失敗</string>
+    <string name="detail_takeover">接管連線</string>
+    <string name="detail_busy_connection">目標裝置已有使用中的遠端控制工作階段。</string>
+    <string name="detail_takeover_hint">接管會中斷目前控制端，並建立你的連線。</string>
+    <string name="detail_busy_wait">請等待目前控制端中斷連線後再試。</string>
     <string name="detail_err_unbind_failed">解除綁定失敗</string>
 
     <!-- Settings, Host Settings, About, App Update & Core Update -->

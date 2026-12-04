@@ -1,5 +1,7 @@
 package com.rabbitcontrol.android.ui.components
 
+import androidx.annotation.StringRes
+
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -77,6 +79,7 @@ data class RcPresentedError(
     val id: Long,
     val error: RcUiError,
     val onRetry: (() -> Unit)? = null,
+    @StringRes val actionLabelRes: Int? = null,
 )
 
 object RcErrorHub {
@@ -108,8 +111,12 @@ object RcErrorHub {
         _banner.value = RcPresentedError(nextId.getAndIncrement(), error, onRetry)
     }
 
-    fun showModal(error: RcUiError, onRetry: (() -> Unit)? = null) {
-        _modal.value = RcPresentedError(nextId.getAndIncrement(), error, onRetry)
+    fun showModal(
+        error: RcUiError,
+        onRetry: (() -> Unit)? = null,
+        @StringRes actionLabelRes: Int? = null,
+    ) {
+        _modal.value = RcPresentedError(nextId.getAndIncrement(), error, onRetry, actionLabelRes)
     }
 
     fun dismissBanner(id: Long? = null) {
@@ -449,10 +456,11 @@ fun RcErrorModal(
     error: RcUiError,
     onAction: (RcErrorAction) -> Unit,
     onDismiss: () -> Unit,
+    @StringRes actionLabelRes: Int? = null,
 ) {
     val palette = LocalRabbitPalette.current
     val colors = resolveSeverityColors(error.severity)
-    val actionLabel = rcErrorActionLabel(error.action)
+    val actionLabel = actionLabelRes?.let { stringResource(it) } ?: rcErrorActionLabel(error.action)
     var showDetail by remember(error.code, error.detail) { mutableStateOf(false) }
     val hasDetail = !error.detail.isNullOrBlank() || error.status != null || error.code.isNotBlank()
 
@@ -661,6 +669,7 @@ fun RcErrorHost(
     if (currentModal != null) {
         RcErrorModal(
             error = currentModal.error,
+            actionLabelRes = currentModal.actionLabelRes,
             onAction = { act ->
                 RcErrorHub.dismissModal(currentModal.id)
                 onAction(act, currentModal.error, currentModal.onRetry)

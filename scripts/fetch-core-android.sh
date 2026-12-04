@@ -51,7 +51,7 @@ if [[ -n "${RC_CORE_REPO:-}" || -n "${RC_CORE_TAG:-}" ]]; then
     CORE_TAG="${RC_CORE_TAG:-$BUNDLED_CORE_TAG}"
 else
     CORE_REPO="TokenBoom/rabbitcontrol-android-media"
-    CORE_TAG="android-v0.2.44-device-metadata.2"
+    CORE_TAG="android-v0.2.44-session-takeover.1"
 fi
 LOCAL_SO_OVERRIDE="${RC_LOCAL_ANDROID_SO:-}"
 
