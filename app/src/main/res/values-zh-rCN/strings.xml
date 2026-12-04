@@ -389,6 +389,10 @@
     <string name="detail_unbind_confirm">确认解绑</string>
     <string name="detail_unbind_success">已解绑设备</string>
     <string name="detail_err_connect_failed">连接失败</string>
+    <string name="detail_takeover">接管连接</string>
+    <string name="detail_busy_connection">目标设备已有活跃的远程控制会话。</string>
+    <string name="detail_takeover_hint">接管将断开当前控制端，并建立你的连接。</string>
+    <string name="detail_busy_wait">请等待当前控制端断开后重试。</string>
     <string name="detail_err_unbind_failed">解绑失败</string>
 
     <!-- Settings, Host Settings, About, App Update & Core Update -->

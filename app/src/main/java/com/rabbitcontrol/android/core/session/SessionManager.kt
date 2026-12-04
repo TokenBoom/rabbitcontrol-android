@@ -297,6 +297,7 @@ class SessionManager(
         toolsOnly: Boolean = false,
         encryptConnection: Boolean? = null,
         terminalListOnly: Boolean = false,
+        takeover: Boolean = false,
     ): Result<Unit> {
         if (appLockStore.state.value.locked) {
             return Result.failure(
@@ -315,7 +316,7 @@ class SessionManager(
             nativeSessionMutex.withLock {
                 openSession(
                     requestId, targetId, deviceName, deviceOs, watchOnly,
-                    password, forceRelay, toolsOnly, encryptConnection,
+                    password, forceRelay, toolsOnly, encryptConnection, takeover,
                 )
             }
         }
@@ -335,6 +336,7 @@ class SessionManager(
         forceRelay: Boolean,
         toolsOnly: Boolean,
         encryptConnection: Boolean?,
+        takeover: Boolean,
     ): Result<Unit> {
         val prefs = prefsStore.state.value
         val effectiveMode = if (forceRelay) ConnectionModePref.TcpRelay else prefs.connectionMode
@@ -392,6 +394,7 @@ class SessionManager(
             .put("audioEnabled", prefs.audioEnabledDefault)
             .put("clipboardEnabled", prefs.clipboardEnabledDefault)
             .put("stillRefinementEnabled", prefs.stillRefinementEnabled)
+        if (takeover) req.put("takeover", true)
         if (!password.isNullOrEmpty()) req.put("password", password)
 
         val caller = currentCoroutineContext()

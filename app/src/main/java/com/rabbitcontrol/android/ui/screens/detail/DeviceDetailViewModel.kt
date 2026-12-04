@@ -2,6 +2,7 @@ package com.rabbitcontrol.android.ui.screens.detail
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.rabbitcontrol.android.error.RcErrorAction
 import com.rabbitcontrol.android.error.RcErrorCodes
 import com.rabbitcontrol.android.error.RcUiError
 import com.rabbitcontrol.android.R
@@ -70,8 +71,10 @@ class DeviceDetailViewModel(
         password: String? = null,
         toolsOnly: Boolean = false,
         terminalListOnly: Boolean = false,
+        takeover: Boolean = false,
         onReady: () -> Unit,
     ) {
+        if (_connecting.value) return
         if (sessionManager.isConnectedTo(deviceId)) {
             if (!terminalListOnly) {
                 sessionManager.terminalListSessionFor(deviceId)?.let(sessionManager::retainTerminalListSession)
@@ -97,14 +100,48 @@ class DeviceDetailViewModel(
                 password = password,
                 toolsOnly = toolsOnly,
                 terminalListOnly = terminalListOnly,
+                takeover = takeover,
             )
             _connecting.value = false
             res.onSuccess { onReady() }
                 .onFailure { err ->
-                    _connectError.value = RcUiErrorCodec.fromThrowable(
+                    val error = RcUiErrorCodec.fromThrowable(
                         err,
                         fallbackCode = RcErrorCodes.SESSION_DISCONNECTED,
                         fallbackMessage = AppStrings.get(R.string.detail_err_connect_failed, "连接失败"),
+                    )
+                    if (!isOccupancyError(error.code) && error.code != RcErrorCodes.SIGNAL_PEER_BUSY) {
+                        _connectError.value = error
+                        return@onFailure
+                    }
+
+                    val ownedDevice = devices.value.firstOrNull { it.id == deviceId }
+                    val offerTakeover = canOfferSessionTakeover(error.code, ownedDevice, takeover)
+                    val occupied = isOccupancyError(error.code) || ownedDevice?.busy == true
+                    val prompt = if (occupied) {
+                        error.copy(
+                            message = AppStrings.get(R.string.detail_busy_connection, "目标设备已有活跃的远程控制会话。"),
+                            suggestion = if (offerTakeover) {
+                                AppStrings.get(R.string.detail_takeover_hint, "接管将断开当前控制端，并建立你的连接。")
+                            } else {
+                                AppStrings.get(R.string.detail_busy_wait, "请等待当前控制端断开后重试。")
+                            },
+                            action = RcErrorAction.RETRY,
+                        )
+                    } else {
+                        error.copy(action = RcErrorAction.RETRY)
+                    }
+                    RcErrorHub.showModal(
+                        prompt,
+                        actionLabelRes = R.string.detail_takeover.takeIf { offerTakeover },
+                        onRetry = {
+                            val currentDevice = devices.value.firstOrNull { it.id == deviceId }
+                            startSessionAndNavigate(
+                                deviceId, deviceName, deviceOs, watchOnly, password, toolsOnly, terminalListOnly,
+                                takeover = offerTakeover && canOfferSessionTakeover(error.code, currentDevice, takeover),
+                                onReady = onReady,
+                            )
+                        },
                     )
                 }
         }
@@ -171,3 +208,10 @@ class DeviceDetailViewModel(
         }
     }
 }
+
+private fun isOccupancyError(code: String): Boolean =
+    code == "signal.target_in_session" || code == "target_in_session"
+
+internal fun canOfferSessionTakeover(code: String, ownedDevice: RemoteDevice?, alreadyRequested: Boolean): Boolean =
+    !alreadyRequested && ownedDevice != null && ownedDevice.allowRemoteControl && !ownedDevice.disabled &&
+        (isOccupancyError(code) || (code == RcErrorCodes.SIGNAL_PEER_BUSY && ownedDevice.busy))

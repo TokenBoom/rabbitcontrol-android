@@ -389,6 +389,10 @@
     <string name="detail_unbind_confirm">Confirm Remove</string>
     <string name="detail_unbind_success">Device removed</string>
     <string name="detail_err_connect_failed">Connection failed</string>
+    <string name="detail_takeover">Take over connection</string>
+    <string name="detail_busy_connection">The target device already has an active remote control session.</string>
+    <string name="detail_takeover_hint">Taking over disconnects the current controller and starts your session.</string>
+    <string name="detail_busy_wait">Wait for the current controller to disconnect, then retry.</string>
     <string name="detail_err_unbind_failed">Failed to remove device</string>
 
     <!-- Settings, Host Settings, About, App Update & Core Update -->
