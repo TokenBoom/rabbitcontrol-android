@@ -6,6 +6,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Context
+import android.content.res.Configuration
 import android.graphics.Path
 import android.os.Build
 import android.os.Bundle
@@ -20,6 +21,10 @@ import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
+import com.rabbitcontrol.android.core.host.AccessibilityGestureController.DisplayMetricsSnapshot
+import com.rabbitcontrol.android.core.host.AccessibilityGestureController.GestureAction
+import com.rabbitcontrol.android.core.host.AccessibilityGestureController.GestureKind
+import com.rabbitcontrol.android.core.host.AccessibilityGestureController.GesturePoint
 import com.rabbitcontrol.android.core.host.AccessibilityTextEditor.MOD_ALT
 import com.rabbitcontrol.android.core.host.AccessibilityTextEditor.MOD_CTRL
 import com.rabbitcontrol.android.core.host.AccessibilityTextEditor.MOD_SHIFT
@@ -49,7 +54,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import java.util.ArrayDeque
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
-import kotlin.math.hypot
 
 /**
  * Accessibility service enabling touch taps, drags, scroll gestures, system navigation keys,
@@ -61,21 +65,18 @@ class RabbitAccessibilityService : AccessibilityService() {
         super.attachBaseContext(AppLocaleManager.wrapContext(newBase))
     }
 
-    private var cursorX = 540f
-    private var cursorY = 1200f
-    private var leftButtonDown = false
-    private var downX = 0f
-    private var downY = 0f
-
-    // Live drag & keyboard/accessibility IPC run on a dedicated HandlerThread so same-process
-    // calls against MainActivity's ViewRootImpl never deadlock on Looper.getMainLooper().
+    // Live drag, continuous scroll & keyboard/accessibility IPC run on a dedicated HandlerThread
+    // so same-process calls against MainActivity's ViewRootImpl never deadlock on Looper.getMainLooper().
     private val inputThread = HandlerThread("RabbitA11yInput").apply { start() }
     private val inputHandler = Handler(inputThread.looper)
-    private var activeStroke: GestureDescription.StrokeDescription? = null
-    private var strokeInFlight = false
-    private var strokeEndX = 0f
-    private var strokeEndY = 0f
-    private var releasePending = false
+    private val gestureController = AccessibilityGestureController()
+    private var activeStrokeDesc: GestureDescription.StrokeDescription? = null
+    private var activeStrokeKind: GestureKind? = null
+    private var wheelIdleReleaseRunnable: Runnable? = null
+
+    @Volatile
+    private var displayMetricsDirty = true
+    private var lastDisplayMetricsRefreshMs = 0L
 
     private var pendingEditShadow: PendingEditShadow? = null
     private var editGeneration: Long = 0L
@@ -96,11 +97,15 @@ class RabbitAccessibilityService : AccessibilityService() {
         super.onServiceConnected()
         instance = this
         _isConnected.value = true
+        displayMetricsDirty = true
         inputHandler.post {
-            val (w, h) = screenSizePx()
-            cursorX = w * 0.5f
-            cursorY = h * 0.5f
+            refreshDisplayMetricsIfNeeded(SystemClock.uptimeMillis(), centerCursor = true)
         }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        displayMetricsDirty = true
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -211,7 +216,7 @@ class RabbitAccessibilityService : AccessibilityService() {
             clearEditShadow()
             clearCachedFocusedNode()
             guiTapTracker.reset()
-            resetDragStroke()
+            resetGestureState()
             latch.countDown()
         }
         if (posted) {
@@ -226,54 +231,42 @@ class RabbitAccessibilityService : AccessibilityService() {
     }
 
     fun handleMouseMove(normX: Int, normY: Int) {
-        val (px, py) = denormalize(normX, normY)
         inputHandler.post {
-            cursorX = px
-            cursorY = py
-            if (!leftButtonDown) return@post
-            if (activeStroke == null) {
-                if (hypot(px - downX, py - downY) >= TAP_SLOP_PX) startDragStroke()
-            } else if (!strokeInFlight) {
-                dispatchDragSegment(final = false)
-            }
+            val nowMs = SystemClock.uptimeMillis()
+            refreshDisplayMetricsIfNeeded(nowMs)
+            executeGestureActions(gestureController.onMouseMove(normX, normY, nowMs))
         }
     }
 
     fun handleMouseButton(button: Int, pressed: Boolean) {
         when (button) {
             0 -> inputHandler.post { // Left button -> tap or live drag stroke
+                val nowMs = SystemClock.uptimeMillis()
+                refreshDisplayMetricsIfNeeded(nowMs)
                 clearEditShadow()
                 if (pressed) {
                     guiTapTracker.reset()
-                    leftButtonDown = true
-                    releasePending = false
-                    downX = cursorX
-                    downY = cursorY
-                } else if (leftButtonDown) {
-                    leftButtonDown = false
-                    if (activeStroke == null) {
-                        dispatchTap(cursorX, cursorY)
-                    } else {
-                        releasePending = true
-                        if (!strokeInFlight) dispatchDragSegment(final = true)
-                    }
                 }
+                executeGestureActions(gestureController.onLeftButton(pressed, nowMs))
             }
             1, 3 -> if (!pressed) { // Right / Back -> Android Back
                 inputHandler.post {
                     clearEditShadow()
+                    executeGestureActions(gestureController.onNonDragInteraction())
                     performGlobalAction(GLOBAL_ACTION_BACK)
                 }
             }
             2 -> if (!pressed) { // Middle -> Home
                 inputHandler.post {
                     clearEditShadow()
+                    executeGestureActions(gestureController.onNonDragInteraction())
                     performGlobalAction(GLOBAL_ACTION_HOME)
                 }
             }
             4 -> if (!pressed) { // X2 -> Recents
                 inputHandler.post {
                     clearEditShadow()
+                    executeGestureActions(gestureController.onNonDragInteraction())
                     performGlobalAction(GLOBAL_ACTION_RECENTS)
                 }
             }
@@ -281,23 +274,12 @@ class RabbitAccessibilityService : AccessibilityService() {
     }
 
     fun handleMouseWheel(delta: Int, horizontal: Boolean) {
-        inputHandler.post { doMouseWheel(delta, horizontal) }
-    }
-
-    private fun doMouseWheel(delta: Int, horizontal: Boolean) {
         if (delta == 0) return
-        val (w, h) = screenSizePx()
-        val step = (delta.coerceIn(-8, 8) * 110f)
-        val sx = cursorX.coerceIn(20f, (w - 20).toFloat().coerceAtLeast(20f))
-        val sy = cursorY.coerceIn(20f, (h - 20).toFloat().coerceAtLeast(20f))
-        val ex = if (horizontal) (sx + step).coerceIn(10f, (w - 10).toFloat().coerceAtLeast(10f)) else sx
-        val ey = if (horizontal) sy else (sy + step).coerceIn(10f, (h - 10).toFloat().coerceAtLeast(10f))
-        if (hypot(ex - sx, ey - sy) < 8f) return
-        val p = Path().apply {
-            moveTo(sx, sy)
-            lineTo(ex, ey)
+        inputHandler.post {
+            val nowMs = SystemClock.uptimeMillis()
+            refreshDisplayMetricsIfNeeded(nowMs)
+            executeGestureActions(gestureController.onMouseWheel(delta, horizontal))
         }
-        dispatchPath(p, 110L)
     }
 
     fun handleKey(scancode: Int, pressed: Boolean, modifiers: Int) {
@@ -306,6 +288,7 @@ class RabbitAccessibilityService : AccessibilityService() {
     }
 
     private fun doKey(scancode: Int, pressed: Boolean, modifiers: Int) {
+        executeGestureActions(gestureController.onNonDragInteraction())
         val standaloneGuiHome = guiTapTracker.onKey(scancode, pressed, modifiers)
         if (scancode == SC_LWIN || scancode == SC_RWIN) {
             if (standaloneGuiHome) {
@@ -989,98 +972,177 @@ class RabbitAccessibilityService : AccessibilityService() {
         )
     }
 
-    private fun startDragStroke() {
-        val path = Path().apply {
-            moveTo(downX, downY)
-            lineTo(cursorX, cursorY)
-        }
-        val stroke = GestureDescription.StrokeDescription(path, 0L, DRAG_SEGMENT_MS, true)
-        strokeEndX = cursorX
-        strokeEndY = cursorY
-        sendStroke(stroke, final = false)
-    }
+    private fun executeGestureActions(actions: List<GestureAction>) {
+        for (action in actions) {
+            when (action) {
+                is GestureAction.CancelWheelIdleRelease -> cancelWheelIdleTimer()
+                is GestureAction.ScheduleWheelIdleRelease -> {
+                    cancelWheelIdleTimer()
+                    val runnable = Runnable {
+                        wheelIdleReleaseRunnable = null
+                        executeGestureActions(gestureController.onWheelIdleTimeout(action.token))
+                    }
+                    wheelIdleReleaseRunnable = runnable
+                    inputHandler.postDelayed(runnable, action.delayMs)
+                }
+                is GestureAction.StartStroke -> {
+                    val path = buildPath(action.points)
+                    val stroke = runCatching {
+                        GestureDescription.StrokeDescription(
+                            path,
+                            0L,
+                            action.durationMs.coerceAtLeast(1L),
+                            action.willContinue,
+                        )
+                    }.getOrNull()
+                    if (stroke == null) {
+                        activeStrokeDesc = null
+                        activeStrokeKind = null
+                        executeGestureActions(gestureController.onDispatchFailed(action.token))
+                    } else {
+                        dispatchManagedStroke(action.token, action.kind, stroke, action.willContinue)
+                    }
+                }
+                is GestureAction.ContinueStroke -> {
+                    val prev = activeStrokeDesc
+                    if (prev == null || activeStrokeKind != action.kind) {
+                        activeStrokeDesc = null
+                        activeStrokeKind = null
+                        executeGestureActions(gestureController.onDispatchFailed(action.token))
+                    } else {
+                        val path = buildPath(action.points)
+                        val stroke = runCatching {
+                            prev.continueStroke(
+                                path,
+                                0L,
+                                action.durationMs.coerceAtLeast(1L),
+                                action.willContinue,
+                            )
+                        }.getOrNull()
+                        if (stroke == null) {
+                            activeStrokeDesc = null
+                            activeStrokeKind = null
+                            executeGestureActions(gestureController.onDispatchFailed(action.token))
+                        } else {
+                            dispatchManagedStroke(action.token, action.kind, stroke, action.willContinue)
+                        }
+                    }
+                }
+                is GestureAction.Tap -> {
+                    activeStrokeDesc = null
+                    activeStrokeKind = null
+                    val path = Path().apply { moveTo(action.x, action.y) }
+                    val stroke = runCatching {
+                        GestureDescription.StrokeDescription(path, 0L, action.durationMs.coerceAtLeast(20L))
+                    }.getOrNull()
+                    if (stroke == null) {
+                        executeGestureActions(gestureController.onDispatchFailed(action.token))
+                    } else {
+                        val gesture = GestureDescription.Builder().addStroke(stroke).build()
+                        val ok = runCatching {
+                            dispatchGesture(gesture, object : GestureResultCallback() {
+                                override fun onCompleted(gestureDescription: GestureDescription?) {
+                                    executeGestureActions(gestureController.onGestureCompleted(action.token))
+                                }
 
-    private fun dispatchDragSegment(final: Boolean) {
-        val prev = activeStroke ?: return
-        var tx = cursorX
-        var ty = cursorY
-        if (tx == strokeEndX && ty == strokeEndY) {
-            if (!final) return
-            tx += 0.5f // continueStroke needs a non-empty path to end the gesture
-        }
-        val path = Path().apply {
-            moveTo(strokeEndX, strokeEndY)
-            lineTo(tx, ty)
-        }
-        val stroke = runCatching { prev.continueStroke(path, 0L, DRAG_SEGMENT_MS, !final) }.getOrNull()
-        if (stroke == null) {
-            resetDragStroke()
-            return
-        }
-        strokeEndX = tx
-        strokeEndY = ty
-        sendStroke(stroke, final)
-    }
-
-    private fun sendStroke(stroke: GestureDescription.StrokeDescription, final: Boolean) {
-        activeStroke = stroke
-        strokeInFlight = true
-        val gesture = GestureDescription.Builder().addStroke(stroke).build()
-        val ok = dispatchGesture(gesture, object : GestureResultCallback() {
-            override fun onCompleted(gestureDescription: GestureDescription?) {
-                strokeInFlight = false
-                when {
-                    final -> resetDragStroke()
-                    releasePending -> dispatchDragSegment(final = true)
-                    cursorX != strokeEndX || cursorY != strokeEndY -> dispatchDragSegment(final = false)
+                                override fun onCancelled(gestureDescription: GestureDescription?) {
+                                    executeGestureActions(gestureController.onGestureCancelled(action.token))
+                                }
+                            }, inputHandler)
+                        }.getOrDefault(false)
+                        if (!ok) {
+                            executeGestureActions(gestureController.onDispatchFailed(action.token))
+                        }
+                    }
                 }
             }
-
-            override fun onCancelled(gestureDescription: GestureDescription?) {
-                resetDragStroke()
-                // Restart from the current point if the button is still held.
-                downX = cursorX
-                downY = cursorY
-            }
-        }, inputHandler)
-        if (!ok) resetDragStroke()
+        }
     }
 
-    private fun resetDragStroke() {
-        activeStroke = null
-        strokeInFlight = false
-        releasePending = false
-    }
-
-    private fun dispatchTap(x: Float, y: Float) {
-        val p = Path().apply { moveTo(x, y) }
-        dispatchPath(p, 45L)
-    }
-
-    private fun dispatchPath(path: Path, durationMs: Long) {
-        val stroke = GestureDescription.StrokeDescription(path, 0L, durationMs.coerceAtLeast(20L))
+    private fun dispatchManagedStroke(
+        token: Long,
+        kind: GestureKind,
+        stroke: GestureDescription.StrokeDescription,
+        willContinue: Boolean,
+    ) {
+        activeStrokeDesc = if (willContinue) stroke else null
+        activeStrokeKind = if (willContinue) kind else null
         val gesture = GestureDescription.Builder().addStroke(stroke).build()
-        dispatchGesture(gesture, null, inputHandler)
+        val ok = runCatching {
+            dispatchGesture(gesture, object : GestureResultCallback() {
+                override fun onCompleted(gestureDescription: GestureDescription?) {
+                    executeGestureActions(gestureController.onGestureCompleted(token))
+                }
+
+                override fun onCancelled(gestureDescription: GestureDescription?) {
+                    if (activeStrokeDesc === stroke) {
+                        activeStrokeDesc = null
+                        activeStrokeKind = null
+                    }
+                    executeGestureActions(gestureController.onGestureCancelled(token))
+                }
+            }, inputHandler)
+        }.getOrDefault(false)
+        if (!ok) {
+            if (activeStrokeDesc === stroke) {
+                activeStrokeDesc = null
+                activeStrokeKind = null
+            }
+            executeGestureActions(gestureController.onDispatchFailed(token))
+        }
     }
 
-    private fun denormalize(normX: Int, normY: Int): Pair<Float, Float> {
-        val (w, h) = screenSizePx()
-        val x = ((normX.coerceIn(0, 65535) / 65535f) * (w - 1).coerceAtLeast(1)).coerceIn(0f, (w - 1).toFloat())
-        val y = ((normY.coerceIn(0, 65535) / 65535f) * (h - 1).coerceAtLeast(1)).coerceIn(0f, (h - 1).toFloat())
-        return x to y
+    private fun buildPath(points: List<GesturePoint>): Path {
+        val path = Path()
+        if (points.isEmpty()) return path
+        path.moveTo(points[0].x, points[0].y)
+        for (i in 1 until points.size) {
+            path.lineTo(points[i].x, points[i].y)
+        }
+        return path
     }
 
-    private fun screenSizePx(): Pair<Int, Int> {
+    private fun cancelWheelIdleTimer() {
+        wheelIdleReleaseRunnable?.let { inputHandler.removeCallbacks(it) }
+        wheelIdleReleaseRunnable = null
+    }
+
+    private fun resetGestureState() {
+        cancelWheelIdleTimer()
+        activeStrokeDesc = null
+        activeStrokeKind = null
+        gestureController.reset()
+    }
+
+    private fun refreshDisplayMetricsIfNeeded(nowMs: Long, centerCursor: Boolean = false) {
+        if (!centerCursor &&
+            !displayMetricsDirty &&
+            lastDisplayMetricsRefreshMs != 0L &&
+            nowMs - lastDisplayMetricsRefreshMs < DISPLAY_METRICS_REFRESH_INTERVAL_MS
+        ) {
+            return
+        }
+        displayMetricsDirty = false
+        lastDisplayMetricsRefreshMs = nowMs
+        gestureController.updateDisplayMetrics(queryDisplayMetrics(), centerCursor = centerCursor)
+    }
+
+    private fun queryDisplayMetrics(): DisplayMetricsSnapshot {
         val wm = getSystemService(Context.WINDOW_SERVICE) as? WindowManager
+        val resDensity = runCatching { resources.displayMetrics.density }.getOrDefault(0f)
         if (wm != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             val b = wm.currentWindowMetrics.bounds
-            if (b.width() > 0 && b.height() > 0) return b.width() to b.height()
+            if (b.width() > 0 && b.height() > 0) {
+                return DisplayMetricsSnapshot(b.width(), b.height(), resDensity)
+            }
         }
         val dm = DisplayMetrics()
         @Suppress("DEPRECATION")
         wm?.defaultDisplay?.getRealMetrics(dm)
-        return (if (dm.widthPixels > 0) dm.widthPixels else 1080) to
-            (if (dm.heightPixels > 0) dm.heightPixels else 2400)
+        val w = if (dm.widthPixels > 0) dm.widthPixels else 1080
+        val h = if (dm.heightPixels > 0) dm.heightPixels else 2400
+        val density = if (dm.density > 0f) dm.density else resDensity
+        return DisplayMetricsSnapshot(w, h, density)
     }
 
     companion object {
@@ -1088,8 +1150,7 @@ class RabbitAccessibilityService : AccessibilityService() {
         var instance: RabbitAccessibilityService? = null
             private set
 
-        private const val TAP_SLOP_PX = 18f
-        private const val DRAG_SEGMENT_MS = 16L
+        private const val DISPLAY_METRICS_REFRESH_INTERVAL_MS = 1000L
         private const val MAX_BFS_NODES = 1024
         private const val TEMP_CLIP_LABEL = "rabbitcontrol-input"
         private const val CLIPBOARD_RESTORE_DELAY_MS = 150L
