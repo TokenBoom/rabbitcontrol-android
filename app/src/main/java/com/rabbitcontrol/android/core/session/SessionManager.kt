@@ -285,6 +285,9 @@ class SessionManager(
 
     private val loggedWindowEventKinds = HashSet<String>()
 
+    private val _hostScreenState = MutableStateFlow<HostScreenStateModel?>(null)
+    val hostScreenState: StateFlow<HostScreenStateModel?> = _hostScreenState.asStateFlow()
+
     private val _networkDiagnostics = MutableStateFlow<NetworkDiagnosticsModel?>(null)
     val networkDiagnostics: StateFlow<NetworkDiagnosticsModel?> = _networkDiagnostics.asStateFlow()
 
@@ -386,6 +389,7 @@ class SessionManager(
             _hud.value = HudSnapshotModel()
             _media.value = MediaDiagnosticsModel()
             _networkDiagnostics.value = null
+            _hostScreenState.value = null
             loggedWindowEventKinds.clear()
             val isDesktopHost = !deviceOs.equals("android", ignoreCase = true)
             _state.value = ActiveSessionState(
@@ -1113,6 +1117,7 @@ class SessionManager(
         _hud.value = HudSnapshotModel()
         _media.value = MediaDiagnosticsModel()
         _networkDiagnostics.value = null
+        _hostScreenState.value = null
         _state.value = _state.value.withClearedSession(status)
     }
 
@@ -1499,6 +1504,25 @@ class SessionManager(
                 cancelSessionJobs()
                 clearSessionState(SessionStatus.Ended(reason, recoverable, uiErr))
                 scheduleNativeDisconnect(lockRemote = false)
+            }
+            "host_screen_state" -> if (data != null) {
+                val screen = HostScreenStateModel.parse(data)
+                if (_hostScreenState.value != screen) {
+                    Log.i(
+                        "RC_DIAG",
+                        "sessionUpdate host_screen_state locked=${screen.locked} captureSuspended=${screen.captureSuspended} " +
+                            "loginWindow=${screen.loginWindow} supportsDesktopUnlock=${screen.supportsDesktopUnlock}",
+                    )
+                    _hostScreenState.value = screen
+                }
+            }
+            "desktop_unlock_result" -> if (data != null) {
+                val res = DesktopUnlockResultModel.parse(data)
+                Log.i(
+                    "RC_DIAG",
+                    "sessionUpdate desktop_unlock_result ok=${res.ok} alreadyUnlocked=${res.alreadyUnlocked} " +
+                        "invalidPassword=${res.invalidPassword} retryAfter=${res.retryAfterSecs}",
+                )
             }
             else -> if (SessionUpdateKinds.isWindowModeEvent(kind) && loggedWindowEventKinds.add(kind)) {
                 Log.i("RC_DIAG", "sessionUpdate $kind ignored (window mode not supported on Android yet)")
