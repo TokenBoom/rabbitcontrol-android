@@ -982,6 +982,8 @@
     <string name="ft_notice_renamed">Renamed</string>
     <string name="ft_err_delete_failed">Failed to delete item</string>
     <string name="ft_err_rename_failed">Failed to rename item</string>
+    <string name="ft_err_already_exists">A file with the same name already exists at the destination</string>
+    <string name="ft_err_already_exists_path">A file with the same name already exists: %1$s</string>
 
     <!-- v0.2.3 Alignment Capabilities -->
     <string name="home_filter_controllable">Controllable (%1$d)</string>

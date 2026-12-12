@@ -112,7 +112,7 @@ internal fun normalizeMirrorPrefix(raw: String): String {
     val trimmed = raw.trim()
     if (trimmed.isEmpty()) return ""
     val lower = trimmed.lowercase()
-    if (!lower.startsWith("https://") && !lower.startsWith("http://")) return ""
+    if (!lower.startsWith("https://")) return ""
     return if (trimmed.endsWith("/")) trimmed else "$trimmed/"
 }
 

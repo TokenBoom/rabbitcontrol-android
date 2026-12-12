@@ -102,6 +102,7 @@ class CoreUpdateManagerTest {
     @Test
     fun mirrorPrefix_normalizesAndAppliesSafely() {
         assertEquals("", normalizeMirrorPrefix("javascript:alert(1)"))
+        assertEquals("", normalizeMirrorPrefix("http://ghfast.top/"))
         assertEquals("https://ghfast.top/", normalizeMirrorPrefix("  https://ghfast.top "))
         assertEquals(
             "https://ghfast.top/https://github.com/TokenBoom/rabbitcontrol-android/releases/download/core-v0.1.19/a.so",
