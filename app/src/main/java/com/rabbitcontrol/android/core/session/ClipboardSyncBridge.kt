@@ -14,8 +14,12 @@ class ClipboardSyncBridge(context: Context) {
     private var lastAppliedFromPeer: String? = null
     private var registered = false
 
+    /** Watch-only sessions must never write the remote clipboard (core v0.2.62 also blocks it at protocol level). */
+    @Volatile
+    var watchOnly = false
+
     private val listener = ClipboardManager.OnPrimaryClipChangedListener {
-        if (!enabled) return@OnPrimaryClipChangedListener
+        if (!enabled || watchOnly) return@OnPrimaryClipChangedListener
         val text = readPrimaryText() ?: return@OnPrimaryClipChangedListener
         if (text == lastAppliedFromPeer) {
             return@OnPrimaryClipChangedListener
@@ -58,6 +62,7 @@ class ClipboardSyncBridge(context: Context) {
     }
 
     fun pushCurrentClipboardNow(): Boolean {
+        if (watchOnly) return false
         val text = readPrimaryText() ?: return false
         lastAppliedFromPeer = null
         Core.pushClipboardLocal(text)

@@ -65,6 +65,8 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -268,6 +270,12 @@ class SessionManager(
 
     private val _state = MutableStateFlow(ActiveSessionState())
     val state: StateFlow<ActiveSessionState> = _state.asStateFlow()
+
+    init {
+        scope.launch {
+            _state.map { it.watchOnly }.distinctUntilChanged().collect { clipboardBridge.watchOnly = it }
+        }
+    }
 
     private val _hud = MutableStateFlow(HudSnapshotModel())
     val hud: StateFlow<HudSnapshotModel> = _hud.asStateFlow()
