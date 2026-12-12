@@ -32,9 +32,11 @@ class HostScreenEncoder(
     private var virtualDisplay: VirtualDisplay? = null
     private var codec: MediaCodec? = null
     private var inputSurface: Surface? = null
+    private var nativeInputSurface: Surface? = null
+    private var activeSurfaceGeneration = 0L
+    private var released = false
     private var drainThread: Thread? = null
     private var csdBuffer: ByteArray? = null
-    @Volatile
     private var wallpaperPreviewCaptured = false
 
     @Volatile
@@ -62,6 +64,8 @@ class HostScreenEncoder(
         val nowMs = SystemClock.elapsedRealtime()
 
         synchronized(lock) {
+            if (released) return
+            clearNativeSurfaceLocked()
             if (active && codec != null && w == currentWidth && h == currentHeight && targetFps == currentFps && targetCodec == currentCodec) {
                 bitrateController.setCeiling(targetBitrate, nowMs)?.let { applyBitrateLocked(it) }
                 requestIdrLocked()
@@ -95,28 +99,16 @@ class HostScreenEncoder(
             }
             currentCodec = resolvedCodec
 
-            val surface = enc.createInputSurface()
-            enc.start()
-
-            val vd = virtualDisplay
-            if (vd == null) {
-                virtualDisplay = projection.createVirtualDisplay(
-                    "RabbitControlHost",
-                    w,
-                    h,
-                    densityDpi.coerceAtLeast(160),
-                    DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-                    surface,
-                    null,
-                    null,
-                )
-            } else {
-                vd.resize(w, h, densityDpi.coerceAtLeast(160))
-                vd.surface = surface
-            }
-
             codec = enc
-            inputSurface = surface
+            try {
+                val surface = enc.createInputSurface()
+                inputSurface = surface
+                enc.start()
+                bindSurfaceLocked(w, h, surface)
+            } catch (err: Throwable) {
+                stopCodecLocked()
+                throw err
+            }
             active = true
             drainThread = thread(name = "rc-host-enc-drain") {
                 drainLoop(enc)
@@ -127,6 +119,56 @@ class HostScreenEncoder(
                     "tier=${chosenProfile.tierName} mode=${chosenProfile.bitrateMode} gop=${chosenProfile.iFrameIntervalSec}s " +
                     "ll=${chosenProfile.setLowLatency} qp=${chosenProfile.setQpFloor} color=${chosenProfile.setColorMetadata}",
             )
+        }
+    }
+
+    private fun bindSurfaceLocked(width: Int, height: Int, surface: Surface) {
+        val dpi = densityDpi.coerceAtLeast(160)
+        val vd = virtualDisplay
+        if (vd == null) {
+            virtualDisplay = checkNotNull(projection.createVirtualDisplay(
+                "RabbitControlHost", width, height, dpi,
+                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, surface, null, null,
+            ))
+        } else {
+            vd.resize(width, height, dpi)
+            vd.surface = surface
+        }
+    }
+
+    fun attachNativeSurface(width: Int, height: Int, generation: Long): Boolean = synchronized(lock) {
+        if (released || generation <= activeSurfaceGeneration || width <= 0 || height <= 0) return false
+        val surface = try {
+            Core.acquireHostInputSurface(generation)
+        } catch (_: UnsatisfiedLinkError) {
+            null
+        } ?: return false
+
+        try {
+            stopCodecLocked()
+            bindSurfaceLocked(width, height, surface)
+        } catch (err: Throwable) {
+            surface.release()
+            throw err
+        }
+        nativeInputSurface?.release()
+        nativeInputSurface = surface
+        activeSurfaceGeneration = generation
+        true
+    }
+
+    fun detachNativeSurface(generation: Long) = synchronized(lock) {
+        if (shouldDetachHostSurface(activeSurfaceGeneration, generation)) clearNativeSurfaceLocked()
+    }
+
+    private fun clearNativeSurfaceLocked() {
+        val surface = nativeInputSurface ?: return
+        try {
+            virtualDisplay?.surface = null
+        } finally {
+            activeSurfaceGeneration = 0L
+            nativeInputSurface = null
+            surface.release()
         }
     }
 
@@ -253,13 +295,15 @@ class HostScreenEncoder(
     fun pauseEncoder() {
         synchronized(lock) {
             stopCodecLocked()
-            runCatching { virtualDisplay?.surface = null }
+            if (nativeInputSurface == null) runCatching { virtualDisplay?.surface = null }
         }
     }
 
     fun releaseAll() {
         synchronized(lock) {
             stopCodecLocked()
+            released = true
+            runCatching { clearNativeSurfaceLocked() }
             runCatching { virtualDisplay?.release() }
             virtualDisplay = null
         }
@@ -457,27 +501,12 @@ class HostScreenEncoder(
      */
     fun captureScreenPreviewJpeg(screenWidth: Int, screenHeight: Int, timeoutMs: Long = 900L): ByteArray? {
         synchronized(lock) {
-            if (wallpaperPreviewCaptured || active) return null
+            if (released || wallpaperPreviewCaptured || active || nativeInputSurface != null) return null
             val (w, h) = HostWallpaperCapture.computeScaledSize(screenWidth, screenHeight, evenDimensions = true)
             val reader = ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 2)
             return try {
                 val bytes = HostWallpaperCapture.captureJpegBlocking(reader, timeoutMs) {
-                    val vd = virtualDisplay
-                    if (vd == null) {
-                        virtualDisplay = projection.createVirtualDisplay(
-                            "RabbitControlHost",
-                            w,
-                            h,
-                            densityDpi.coerceAtLeast(160),
-                            DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-                            reader.surface,
-                            null,
-                            null,
-                        )
-                    } else {
-                        vd.resize(w, h, densityDpi.coerceAtLeast(160))
-                        vd.surface = reader.surface
-                    }
+                    bindSurfaceLocked(w, h, reader.surface)
                 }
                 if (bytes != null) {
                     wallpaperPreviewCaptured = true
@@ -492,10 +521,6 @@ class HostScreenEncoder(
             }
         }
     }
-
-    fun hasCapturedWallpaperPreview(): Boolean = wallpaperPreviewCaptured
-
-    fun isEncoding(): Boolean = active
 
     private fun prependCsdIfMissing(frame: ByteArray, hevc: Boolean): ByteArray {
         val csd = csdBuffer ?: return frame
@@ -513,6 +538,9 @@ class HostScreenEncoder(
         const val STATS_LOG_INTERVAL_MS = 5_000L
     }
 }
+
+// A single native detach can cover multiple retired generations.
+internal fun shouldDetachHostSurface(active: Long, retiredThrough: Long): Boolean = active in 1..retiredThrough
 
 internal fun containsCompleteParameterSets(data: ByteArray, hevc: Boolean): Boolean {
     var hasVps = false

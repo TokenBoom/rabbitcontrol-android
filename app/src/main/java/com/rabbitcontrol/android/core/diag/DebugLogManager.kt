@@ -263,6 +263,12 @@ object DebugLogManager {
             appendLine("pid: ${Process.myPid()}")
             appendLine("debug_log_pref_enabled: $desiredEnabled")
             appendLine("debug_log_process_native_active: ${nativeEnabled.value}")
+            val hostEncoder = try {
+                Core.hostEncoderDiagnostics()
+            } catch (_: UnsatisfiedLinkError) {
+                null
+            }
+            if (hostEncoder != null) appendLine("host_encoder_diagnostics: $hostEncoder")
             if (media != null) appendLine("media_diagnostics: $media")
             appendLine("native_logs_dir: ${logsDir(context.filesDir).absolutePath}")
             appendLine("native_log_files (${nativeFiles.size}):")

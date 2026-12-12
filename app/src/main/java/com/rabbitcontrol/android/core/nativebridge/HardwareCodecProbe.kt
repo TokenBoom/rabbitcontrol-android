@@ -23,6 +23,8 @@ internal data class ProbedCodecEntry(
     val supports4k: Boolean,
     val maxWidth: Int,
     val maxHeight: Int,
+    val supportsVbr: Boolean = true,
+    val supportsCbr: Boolean = true,
 )
 
 internal object HardwareCodecProbe {
@@ -123,7 +125,13 @@ internal object HardwareCodecProbe {
                     .put("low_latency", entry.lowLatency)
                     .put("max_width", entry.maxWidth)
                     .put("max_height", entry.maxHeight)
-                    .put("encoder", entry.isEncoder),
+                    .put("encoder", entry.isEncoder)
+                    .apply {
+                        if (entry.isEncoder) {
+                            put("supports_vbr", entry.supportsVbr)
+                            put("supports_cbr", entry.supportsCbr)
+                        }
+                    },
             )
         }
     }
@@ -153,6 +161,9 @@ internal object HardwareCodecProbe {
                 val supports4k = runCatching {
                     info.getCapabilitiesForType(target.mime).isFormatSupported(fmt4k)
                 }.getOrDefault(false)
+                val encoderCaps = if (encoder) {
+                    runCatching { info.getCapabilitiesForType(target.mime).encoderCapabilities }.getOrNull()
+                } else null
                 val (maxW, maxH) = maxSupportedResolution(info, target.mime)
                 add(
                     ProbedCodecEntry(
@@ -166,6 +177,8 @@ internal object HardwareCodecProbe {
                         supports4k = supports4k,
                         maxWidth = maxW,
                         maxHeight = maxH,
+                        supportsVbr = encoderCaps?.isBitrateModeSupported(MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR) ?: true,
+                        supportsCbr = encoderCaps?.isBitrateModeSupported(MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR) ?: true,
                     ),
                 )
             }

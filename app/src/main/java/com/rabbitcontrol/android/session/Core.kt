@@ -62,6 +62,10 @@ internal object Core {
     external fun terminalGetCachedFont(fontId: String): ByteArray
 
     external fun setHostScreenMetrics(width: Int, height: Int)
+    external fun setNativeHostEncoderEnabled(enabled: Boolean): Boolean
+    external fun acquireHostInputSurface(expectedGeneration: Long): Surface?
+    external fun hostEncoderDiagnostics(): String
+
     external fun startHost(configJson: String): String
     external fun stopHost()
     external fun hostCommand(commandJson: String): String

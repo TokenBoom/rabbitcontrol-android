@@ -69,10 +69,7 @@ class HostManager(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var pollJob: Job? = null
     private var screenEncoder: HostScreenEncoder? = null
-    @Volatile
     private var pendingStartEncoderCmd: JSONObject? = null
-    @Volatile
-    private var hostWallpaperCached = false
     @Volatile
     private var hostWallpaperFromSystem = false
 
@@ -131,7 +128,6 @@ class HostManager(
             Log.i("RC_DIAG", "HostManager screenMetrics physical=${screenW}x${screenH} stream=${streamW}x${streamH}")
             Core.setHostScreenMetrics(streamW, streamH)
             val prewarm = HostWallpaperCapture.prewarm(context)
-            hostWallpaperCached = prewarm.cached
             hostWallpaperFromSystem = prewarm.fromSystemWallpaper
 
             val effectiveMode = if (authMode == HostAuthMode.FixedPassword && fixedPw.isEmpty()) {
@@ -192,7 +188,9 @@ class HostManager(
         }
     }
 
+    @Synchronized
     fun onMediaProjectionReady(projection: MediaProjection) {
+        if (!_state.value.enabled) return
         val (screenW, screenH, density) = queryDisplayMetrics()
         screenEncoder?.releaseAll()
         val enc = HostScreenEncoder(projection, density)
@@ -200,22 +198,12 @@ class HostManager(
         Log.i("RC_DIAG", "HostManager MediaProjection ready density=$density")
         val pending = pendingStartEncoderCmd
         pendingStartEncoderCmd = null
-        scope.launch {
-            // Cache a screen preview before any controller asks for it (DisplayControlMsg::Wallpaper);
-            // the native core reads the cache when the hardware video session starts.
-            if (!hostWallpaperFromSystem && (pending == null || !hostWallpaperCached)) {
-                val preview = enc.captureScreenPreviewJpeg(
-                    screenW,
-                    screenH,
-                    timeoutMs = if (pending != null) 400L else 900L,
-                )
-                if (HostWallpaperCapture.cacheScreenPreview(context, preview)) {
-                    hostWallpaperCached = true
-                }
-            }
-            if (pending != null && screenEncoder === enc && !enc.isEncoding()) {
-                Log.i("RC_DIAG", "HostManager replaying early encoder start cmd")
-                startEncoder(enc, pending)
+        if (pending != null) {
+            handleEncoderCommand(pending)
+        } else if (!hostWallpaperFromSystem) {
+            scope.launch {
+                val preview = enc.captureScreenPreviewJpeg(screenW, screenH)
+                HostWallpaperCapture.cacheScreenPreview(context, preview)
             }
         }
     }
@@ -237,11 +225,11 @@ class HostManager(
         stopHost()
     }
 
+    @Synchronized
     fun stopHost() {
         NsdLanDiscovery.setHostActive(false)
         accountRepo.setBackgroundKeepAlive(false)
         pendingStartEncoderCmd = null
-        hostWallpaperCached = false
         hostWallpaperFromSystem = false
         pollJob?.cancel()
         pollJob = null
@@ -530,34 +518,33 @@ class HostManager(
         }
     }
 
+    @Synchronized
     private fun handleEncoderCommand(cmd: JSONObject) {
+        if (!_state.value.enabled) return
         val kind = cmd.optString("kind")
+        val generation = cmd.optLong("surface_generation")
         val enc = screenEncoder
         if (enc == null) {
             when (kind) {
-                "start" -> pendingStartEncoderCmd = cmd
+                "start", "attach_surface" -> pendingStartEncoderCmd = cmd
                 "stop" -> pendingStartEncoderCmd = null
+                "detach_surface" -> pendingStartEncoderCmd?.let { pending ->
+                    if (shouldDetachHostSurface(pending.optLong("surface_generation"), generation)) {
+                        pendingStartEncoderCmd = null
+                    }
+                }
             }
             return
         }
         when (kind) {
-            "start" -> {
-                pendingStartEncoderCmd = null
-                startEncoder(enc, cmd)
-            }
-            "stop" -> {
-                pendingStartEncoderCmd = null
-                enc.pauseEncoder()
-                if (!hostWallpaperFromSystem && !enc.hasCapturedWallpaperPreview()) {
-                    val (screenW, screenH, _) = queryDisplayMetrics()
-                    scope.launch {
-                        val preview = enc.captureScreenPreviewJpeg(screenW, screenH, timeoutMs = 900L)
-                        if (HostWallpaperCapture.cacheScreenPreview(context, preview)) {
-                            hostWallpaperCached = true
-                        }
-                    }
+            "attach_surface" -> {
+                if (enc.attachNativeSurface(cmd.optInt("width"), cmd.optInt("height"), generation)) {
+                    Log.i("RC_DIAG", "Host encoder attached: ${Core.hostEncoderDiagnostics()}")
                 }
             }
+            "detach_surface" -> enc.detachNativeSurface(generation)
+            "start" -> startEncoder(enc, cmd)
+            "stop" -> enc.pauseEncoder()
             "set_bitrate" -> enc.setBitrate(cmd.optInt("bps", DEFAULT_AUTO_START_BITRATE_BPS))
             "request_idr" -> enc.requestIdr()
         }

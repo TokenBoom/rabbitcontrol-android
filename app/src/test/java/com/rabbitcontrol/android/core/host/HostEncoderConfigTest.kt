@@ -8,6 +8,14 @@ import org.junit.Test
 class HostEncoderConfigTest {
 
     @Test
+    fun detachRetiresAllOlderSurfacesButPreservesANewerAttachment() {
+        assertTrue(shouldDetachHostSurface(1, 2))
+        assertTrue(shouldDetachHostSurface(2, 2))
+        assertFalse(shouldDetachHostSurface(3, 2))
+        assertFalse(shouldDetachHostSurface(0, 2))
+    }
+
+    @Test
     fun fallbackPlanApi35HardwareVbrStartsLongGopVbrWithLowLatencyAndQpFloor() {
         val caps = HostEncoderCapabilities(
             encoderName = "c2.qti.hevc.encoder",

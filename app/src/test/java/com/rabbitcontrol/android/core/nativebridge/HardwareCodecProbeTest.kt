@@ -67,6 +67,7 @@ class HardwareCodecProbeTest {
         ProbedCodecEntry(
             codec = "hevc",
             name = "c2.qti.hevc.encoder",
+            supportsVbr = false,
             isEncoder = true,
             isAlias = false,
             hardware = true,
@@ -174,6 +175,8 @@ class HardwareCodecProbeTest {
             assertTrue("Expected explicit 'encoder' key on item $i", obj.has("encoder"))
             val isEncoder = obj.getBoolean("encoder")
             if (isEncoder) {
+                assertEquals(obj.getString("codec") != "hevc", obj.getBoolean("supports_vbr"))
+                assertTrue(obj.getBoolean("supports_cbr"))
                 seenEncoder = true
                 encoders += "${obj.getString("codec")}:${obj.getString("name")}"
             } else {

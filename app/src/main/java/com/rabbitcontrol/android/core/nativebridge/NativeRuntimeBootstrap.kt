@@ -60,6 +60,13 @@ internal object NativeRuntimeBootstrap {
             val codecsJson = HardwareCodecProbe.probeCodecCandidatesJson()
             runCatching { DeviceHardwareProbe.publish(appContext) }
             Core.initRuntime(appContext.filesDir.absolutePath, deviceName, deviceKey, codecsJson)
+            // minSdk is 29. Older ABI v2 libraries still drive the Kotlin encoder.
+            try {
+                val enabled = Core.setNativeHostEncoderEnabled(true)
+                Log.i("RC_DIAG", "Native host encoder enabled=$enabled")
+            } catch (_: UnsatisfiedLinkError) {
+                Log.i("RC_DIAG", "Using legacy host encoder")
+            }
             DebugLogManager.applySavedAfterInit(appContext)
             runCatching { NetworkInterfaceSnapshotMonitor.pushSnapshotNow(appContext, force = true) }
             ProxyConfigStore(appContext).applySavedOnStartup()
