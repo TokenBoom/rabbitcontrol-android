@@ -641,9 +641,15 @@
     <string name="qa_right_click_short">右键</string>
     <string name="qa_middle_click">鼠标中键</string>
     <string name="qa_middle_click_short">中键</string>
-    <string name="qa_hold_right">按住右键模式</string>
+    <string name="qa_locate_cursor">定位鼠标</string>
+    <string name="session_right_locked">右键锁定</string>
+    <string name="session_drag_locked">拖动锁定</string>
+    <string name="session_banner_right_locked">右键已锁定 · 再点模式退出</string>
+    <string name="session_banner_drag_locked">拖动已锁定 · 再点模式退出</string>
+    <string name="cp_auto_hide_sidebars">侧栏空闲 6 秒收起 · 从两侧向内滑出</string>
+    <string name="qa_hold_right">右键模式</string>
     <string name="qa_hold_right_short">右键模式</string>
-    <string name="qa_hold_drag">按住拖动模式</string>
+    <string name="qa_hold_drag">拖动模式</string>
     <string name="qa_hold_drag_short">拖动模式</string>
     <string name="qa_drag_lock">锁定拖动切换</string>
     <string name="qa_drag_lock_short">锁定拖动</string>
@@ -773,7 +779,7 @@
 
     <string name="sidebar_left_group">左侧快捷握持区</string>
     <string name="sidebar_right_group">右侧自定义按钮</string>
-    <string name="sidebar_long_press_tip">长按侧边按钮可快速更换</string>
+    <string name="sidebar_long_press_tip">调整选中位置</string>
     <string name="sidebar_slot_label">槽位%1$d · %2$s</string>
 
     <string name="kbd_soft">软键盘</string>
@@ -808,29 +814,29 @@
     <string name="guide_drag_title">按下拖动</string>
     <string name="guide_drag_sub_portrait">双击按住 / 长按滑动 / 三指拖动，控制桌面拖拽窗口</string>
     <string name="guide_drag_sub_landscape">双击按住 / 三指拖动\n或按住左侧拖动区</string>
-    <string name="guide_zoom_title">双指放大</string>
-    <string name="guide_zoom_sub_portrait">双指捏合自由缩放画面，单指移动放大后的视野</string>
-    <string name="guide_zoom_sub_landscape">双指捏合自由缩放\n单指可移动放大视野</string>
+    <string name="guide_zoom_title">画面缩放</string>
+    <string name="guide_zoom_sub_portrait">双指捏合自由缩放，双指双击切换原始大小和 2 倍</string>
+    <string name="guide_zoom_sub_landscape">双指捏合缩放\n双指双击放大或还原</string>
     <string name="guide_scroll_title">双指滚动与右键</string>
     <string name="guide_scroll_title_short">双指滚动</string>
     <string name="guide_scroll_sub_portrait">双指上下左右滑动滚轮，双指轻点触发鼠标右键</string>
     <string name="guide_scroll_sub_landscape">双指上下左右滑动\n双指轻点触发右键</string>
     <string name="guide_title_portrait_bar">竖屏高效控制工具栏</string>
-    <string name="guide_p_right_sub">左手按住底栏「按住右键」时，单指点击画面直接触发右键</string>
+    <string name="guide_p_right_sub">轻点右键模式锁定或退出，也可按住模式键再轻点桌面</string>
     <string name="guide_p_split_title">触控板分屏 / 竖屏全屏</string>
     <string name="guide_p_split_sub">被控为手机竖屏时默认全屏显示；随时可点「触控板」切为分屏单手控制</string>
     <string name="guide_p_orient_title">横竖屏随心切换</string>
     <string name="guide_p_orient_sub">支持随手机自动旋转，也可在底栏一键切换到横屏或锁定方向</string>
     <string name="guide_l_right_title">右键操作模式</string>
-    <string name="guide_l_right_desc">左手按住后，右手点击桌面直接触发右键</string>
+    <string name="guide_l_right_desc">轻点锁定，再点退出。也可按住模式键，用另一指轻点桌面</string>
     <string name="guide_l_drag_title">拖动操作模式</string>
-    <string name="guide_l_drag_desc">左手按住后，右手单指滑动即可框选或拖拽窗口</string>
+    <string name="guide_l_drag_desc">轻点锁定，再点退出。也可按住模式键，用另一指滑动拖拽</string>
     <string name="guide_l_slot_title">快捷功能槽位（可自定义）</string>
-    <string name="guide_l_slot_desc">默认放大画面，长按左侧任意槽位可自由更换功能</string>
+    <string name="guide_l_slot_desc">在「操作 → 键位」调整两侧顺序。侧栏收起后从边缘向内滑出</string>
     <string name="guide_title_cp_portrait">控制中心与更多设置</string>
     <string name="guide_cp_portrait_desc">点击右下角「操作」打开底部控制中心\n可随时切换竖屏全屏 / 触控板分屏、横竖屏锁定、画质帧率与虚拟按键映射</string>
     <string name="guide_title_cp_landscape">控制中心与自定义右侧按键</string>
-    <string name="guide_cp_landscape_desc">点击「操作」调节画质、开启虚拟按键映射或切换直点模式\n下方 3 个快捷按钮均可长按自定义</string>
+    <string name="guide_cp_landscape_desc">点击「操作」调节画质、虚拟按键和触控方式\n在「键位」中自定义左右侧栏</string>
 
     <!-- Local Preview & Decoder -->
     <string name="preview_action_scroll">滚动 %1$d 行</string>

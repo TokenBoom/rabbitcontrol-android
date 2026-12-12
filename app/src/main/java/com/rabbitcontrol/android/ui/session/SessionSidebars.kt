@@ -7,6 +7,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.systemGestureExclusion
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
@@ -40,6 +42,9 @@ import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.automirrored.rounded.ViewList
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.CenterFocusStrong
@@ -69,11 +74,13 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -107,157 +114,107 @@ enum class SidebarSide(
         get() = AppStrings.get(titleRes, fallbackTitle)
 }
 
-@Composable
-fun LandscapeLeftSidebar(
-    slots: List<QuickActionKind>,
-    zoomScale: Float,
-    rightClickHeld: Boolean,
-    dragModHeld: Boolean,
-    dragLocked: Boolean,
-    audioMuted: Boolean,
-    showHud: Boolean,
-    keymapEnabled: Boolean,
-    onHoldRightClick: (Boolean) -> Unit,
-    onHoldDrag: (Boolean) -> Unit,
-    onSlotClick: (index: Int, action: QuickActionKind) -> Unit,
-    onSlotLongClick: (index: Int) -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxHeight()
-            .background(SessionPalette.canvas)
-            .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Start)),
-    ) {
-        Column(
-            modifier = Modifier
-                .width(68.dp)
-                .fillMaxHeight(),
-        ) {
-            (0 until 3).forEach { idx ->
-                val action = slots.getOrElse(idx) { QuickActionKind.Empty }
-                if (idx > 0) {
-                    HorizontalDivider(color = SessionPalette.border.copy(alpha = 0.65f), thickness = 1.dp)
-                }
+/** A short press latches a mode. Using the desktop during the press always makes it momentary. */
+internal class MouseModeState {
+    var locked by mutableStateOf<QuickActionKind?>(null)
+        private set
+    private var pressed by mutableStateOf<QuickActionKind?>(null)
+    private var used = false
+    val active get() = pressed ?: locked
 
-                when (action) {
-                    QuickActionKind.HoldRightClick -> {
-                        HoldModifierSlotButton(
-                            icon = quickActionIcon(action),
-                            label = if (rightClickHeld) stringResource(R.string.session_right_active) else action.shortLabel,
-                            held = rightClickHeld,
-                            activeTint = Color(0xFF4C8DFF),
-                            onHoldChanged = onHoldRightClick,
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                    QuickActionKind.HoldDrag -> {
-                        HoldModifierSlotButton(
-                            icon = quickActionIcon(action),
-                            label = if (dragModHeld) stringResource(R.string.session_drag_active) else action.shortLabel,
-                            held = dragModHeld,
-                            activeTint = Color(0xFF34C759),
-                            onHoldChanged = onHoldDrag,
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                    else -> {
-                        val isActive = isQuickActionActive(
-                            action = action,
-                            zoomScale = zoomScale,
-                            dragLocked = dragLocked,
-                            audioMuted = audioMuted,
-                            showHud = showHud,
-                            keymapEnabled = keymapEnabled,
-                            keyboardVisible = false,
-                        )
-                        val label = quickActionDynamicLabel(action, zoomScale, dragLocked)
-                        SidebarSlotButton(
-                            icon = if (action == QuickActionKind.Empty) null else quickActionIcon(action),
-                            label = if (action == QuickActionKind.Empty) "" else label,
-                            active = isActive,
-                            dimmed = action == QuickActionKind.Empty,
-                            onClick = { onSlotClick(idx, action) },
-                            onLongClick = { onSlotLongClick(idx) },
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                }
-            }
-        }
-        Box(
-            modifier = Modifier
-                .width(1.dp)
-                .fillMaxHeight()
-                .background(SessionPalette.border.copy(alpha = 0.7f)),
-        )
+    fun begin(mode: QuickActionKind): Boolean {
+        if (pressed != null) return false
+        pressed = mode
+        used = false
+        return true
+    }
+
+    fun desktopTouched() {
+        if (pressed != null) used = true
+    }
+
+    fun finish(tap: Boolean) {
+        val mode = pressed ?: return
+        if (tap && !used) toggle(mode)
+        pressed = null
+    }
+
+    fun toggle(mode: QuickActionKind) {
+        locked = mode.takeUnless { it == locked }
+    }
+
+    fun clear() {
+        locked = null
+        pressed = null
     }
 }
 
 @Composable
-fun LandscapeRightSidebar(
+internal fun LandscapeSidebar(
+    side: SidebarSide,
     slots: List<QuickActionKind>,
+    modes: MouseModeState,
     zoomScale: Float,
     dragLocked: Boolean,
     audioMuted: Boolean,
     showHud: Boolean,
     keymapEnabled: Boolean,
     keyboardVisible: Boolean,
+    watchOnly: Boolean,
     onOpenControls: () -> Unit,
-    onSlotClick: (index: Int, action: QuickActionKind) -> Unit,
-    onSlotLongClick: (index: Int) -> Unit,
+    onSlotClick: (QuickActionKind) -> Unit,
+    onEdit: (Int) -> Unit,
 ) {
+    val left = side == SidebarSide.Left
     Row(
         modifier = Modifier
             .fillMaxHeight()
             .background(SessionPalette.canvas)
-            .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.End)),
+            .windowInsetsPadding(WindowInsets.displayCutout.only(if (left) WindowInsetsSides.Start else WindowInsetsSides.End)),
     ) {
-        Box(
-            modifier = Modifier
-                .width(1.dp)
-                .fillMaxHeight()
-                .background(SessionPalette.border.copy(alpha = 0.7f)),
-        )
-        Column(
-            modifier = Modifier
-                .width(68.dp)
-                .fillMaxHeight(),
-        ) {
-            // Fixed top core Control Center button
-            SidebarSlotButton(
-                icon = Icons.Rounded.Tune,
-                label = stringResource(R.string.session_actions),
-                active = false,
-                onClick = onOpenControls,
-                modifier = Modifier.weight(1f),
-            )
-
-            // 3 user-customizable shortcut buttons
-            (0 until 3).forEach { idx ->
-                val action = slots.getOrElse(idx) { QuickActionKind.Empty }
-                HorizontalDivider(color = SessionPalette.border.copy(alpha = 0.65f), thickness = 1.dp)
-                val isActive = isQuickActionActive(
-                    action = action,
-                    zoomScale = zoomScale,
-                    dragLocked = dragLocked,
-                    audioMuted = audioMuted,
-                    showHud = showHud,
-                    keymapEnabled = keymapEnabled,
-                    keyboardVisible = keyboardVisible,
-                )
-                val label = quickActionDynamicLabel(action, zoomScale, dragLocked)
+        if (!left) SidebarDivider()
+        Column(modifier = Modifier.width(68.dp).fillMaxHeight()) {
+            if (!left) {
                 SidebarSlotButton(
-                    icon = quickActionIcon(action),
-                    label = label,
-                    active = isActive,
-                    dimmed = action == QuickActionKind.Empty,
-                    onClick = { onSlotClick(idx, action) },
-                    onLongClick = { onSlotLongClick(idx) },
+                    icon = Icons.Rounded.Tune,
+                    label = stringResource(R.string.session_actions),
+                    active = false,
+                    onClick = onOpenControls,
                     modifier = Modifier.weight(1f),
                 )
             }
+            slots.forEachIndexed { idx, action ->
+                if (!left || idx > 0) {
+                    HorizontalDivider(color = SessionPalette.border.copy(alpha = 0.65f), thickness = 1.dp)
+                }
+                if (action == QuickActionKind.HoldRightClick || action == QuickActionKind.HoldDrag) {
+                    MouseModeButton(
+                        mode = action,
+                        modes = modes,
+                        enabled = !watchOnly && !dragLocked,
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                    )
+                } else {
+                    val empty = action == QuickActionKind.Empty
+                    SidebarSlotButton(
+                        icon = if (empty) null else quickActionIcon(action),
+                        label = if (empty) "" else quickActionDynamicLabel(action, zoomScale, dragLocked),
+                        active = isQuickActionActive(action, zoomScale, dragLocked, audioMuted, showHud, keymapEnabled, keyboardVisible),
+                        dimmed = empty,
+                        onClick = { if (empty) onEdit(idx) else onSlotClick(action) },
+                        onLongClick = { onEdit(idx) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
         }
+        if (left) SidebarDivider()
     }
+}
+
+@Composable
+private fun SidebarDivider() {
+    Box(Modifier.width(1.dp).fillMaxHeight().background(SessionPalette.border.copy(alpha = 0.7f)))
 }
 
 private fun isQuickActionActive(
@@ -289,48 +246,62 @@ private fun quickActionDynamicLabel(
 }
 
 @Composable
-private fun HoldModifierSlotButton(
-    icon: ImageVector,
-    label: String,
-    held: Boolean,
-    activeTint: Color,
-    onHoldChanged: (Boolean) -> Unit,
+internal fun MouseModeButton(
+    mode: QuickActionKind,
+    modes: MouseModeState,
+    enabled: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val view = LocalView.current
-    val currentHold by rememberUpdatedState(onHoldChanged)
-
-    DisposableEffect(Unit) {
-        onDispose { currentHold(false) }
+    val right = mode == QuickActionKind.HoldRightClick
+    val activeTint = if (right) Color(0xFF4C8DFF) else Color(0xFF34C759)
+    val held = modes.active == mode
+    val label = when {
+        !held -> mode.shortLabel
+        modes.locked == mode -> stringResource(if (right) R.string.session_right_locked else R.string.session_drag_locked)
+        else -> stringResource(if (right) R.string.session_right_active else R.string.session_drag_active)
     }
-
     Column(
         modifier = modifier
-            .fillMaxWidth()
             .background(if (held) activeTint.copy(alpha = 0.28f) else Color.Transparent)
-            .pointerInput(Unit) {
-                awaitEachGesture {
-                    awaitFirstDown(requireUnconsumed = false)
-                    view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                    currentHold(true)
-                    waitForUpOrCancellation()
-                    currentHold(false)
+            .semantics {
+                selected = held
+                if (enabled) onClick {
+                    modes.toggle(mode)
+                    true
                 }
             }
-            .padding(horizontal = 4.dp, vertical = 6.dp),
+            .pointerInput(modes, mode, enabled) {
+                if (!enabled) return@pointerInput
+                awaitEachGesture {
+                    val down = awaitFirstDown()
+                    if (!modes.begin(mode)) return@awaitEachGesture
+                    down.consume()
+                    var tap = false
+                    try {
+                        view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                        val up = waitForUpOrCancellation()
+                        tap = up != null && up.uptimeMillis - down.uptimeMillis < viewConfiguration.longPressTimeoutMillis &&
+                            (up.position - down.position).getDistance() <= viewConfiguration.touchSlop
+                    } finally {
+                        modes.finish(tap)
+                    }
+                }
+            }
+            .padding(horizontal = 4.dp, vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
         Icon(
-            imageVector = icon,
-            contentDescription = label,
-            tint = if (held) activeTint else SessionPalette.muted.copy(alpha = 0.80f),
+            imageVector = quickActionIcon(mode),
+            contentDescription = null,
+            tint = if (!enabled) SessionPalette.muted.copy(alpha = 0.35f) else if (held) activeTint else SessionPalette.muted.copy(alpha = 0.80f),
             modifier = Modifier.size(20.dp),
         )
         Spacer(modifier = Modifier.height(5.dp))
         Text(
             text = label,
-            color = if (held) Color.White else SessionPalette.muted.copy(alpha = 0.85f),
+            color = if (!enabled) SessionPalette.muted.copy(alpha = 0.35f) else if (held) Color.White else SessionPalette.muted.copy(alpha = 0.85f),
             fontSize = 10.sp,
             fontWeight = if (held) FontWeight.SemiBold else FontWeight.Normal,
             maxLines = 2,
@@ -400,6 +371,7 @@ fun SidebarSlotPickerOverlay(
     side: SidebarSide,
     initialSlotIndex: Int,
     currentSlots: List<QuickActionKind>,
+    onMove: (Int, Int) -> Unit,
     onSelectSlotAction: (slotIndex: Int, action: QuickActionKind) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -457,7 +429,24 @@ fun SidebarSlotPickerOverlay(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    Spacer(modifier = Modifier.width(6.dp))
+                    for (delta in listOf(-1, 1)) {
+                        val dest = activeSlot + delta
+                        IconButton(
+                            enabled = dest in currentSlots.indices,
+                            onClick = {
+                                onMove(activeSlot, dest)
+                                activeSlot = dest
+                            },
+                            modifier = Modifier.size(38.dp),
+                        ) {
+                            Icon(
+                                if (delta < 0) Icons.Rounded.ArrowUpward else Icons.Rounded.ArrowDownward,
+                                stringResource(if (delta < 0) R.string.detail_move_up else R.string.detail_move_down),
+                                tint = if (dest in currentSlots.indices) SessionPalette.text else SessionPalette.muted.copy(alpha = 0.4f),
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
                     IconButton(onClick = onDismiss, modifier = Modifier.size(34.dp)) {
                         Icon(Icons.Rounded.Close, stringResource(R.string.common_close), tint = SessionPalette.text, modifier = Modifier.size(18.dp))
                     }
@@ -567,6 +556,7 @@ fun SidebarSlotPickerOverlay(
 }
 
 fun quickActionIcon(kind: QuickActionKind): ImageVector = when (kind) {
+    QuickActionKind.LocateCursor -> Icons.Rounded.MyLocation
     QuickActionKind.ZoomIn -> Icons.Rounded.ZoomIn
     QuickActionKind.ZoomOut -> Icons.Rounded.ZoomOut
     QuickActionKind.ResetZoom -> Icons.Rounded.CenterFocusStrong
@@ -598,4 +588,36 @@ fun quickActionIcon(kind: QuickActionKind): ImageVector = when (kind) {
     QuickActionKind.ToggleKeymap -> Icons.Rounded.SportsEsports
     QuickActionKind.ToggleOrientation -> Icons.Rounded.ScreenRotation
     QuickActionKind.Empty -> Icons.Rounded.Add
+}
+
+@Composable
+internal fun SidebarRevealHandles(onReveal: () -> Unit) {
+    Box(Modifier.fillMaxSize()) {
+        for (left in listOf(true, false)) {
+            Box(
+                modifier = Modifier
+                    .align(if (left) Alignment.CenterStart else Alignment.CenterEnd)
+                    .size(22.dp, 112.dp)
+                    .systemGestureExclusion()
+                    .pointerInput(left) {
+                        var distance = 0f
+                        detectHorizontalDragGestures(
+                            onDragStart = { distance = 0f },
+                            onDragEnd = { if (distance >= 18.dp.toPx()) onReveal() },
+                        ) { change, dx ->
+                            change.consume()
+                            distance += if (left) dx else -dx
+                        }
+                    }
+                    .clickable(onClickLabel = stringResource(R.string.cp_sidebars_on), onClick = onReveal),
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    Modifier.size(5.dp, 54.dp)
+                        .background(Color.White.copy(alpha = 0.65f), RoundedCornerShape(3.dp))
+                        .border(1.dp, Color.Black.copy(alpha = 0.35f), RoundedCornerShape(3.dp)),
+                )
+            }
+        }
+    }
 }

@@ -104,6 +104,11 @@ class PrecisionTouchLayer(
     private var lastTapUpY = 0f
     private var pendingTapDrag = false
     private var leftButtonHeld = false
+        set(value) {
+            if (field == value) return
+            field = value
+            stageProvider()?.setDragIndicator(value)
+        }
 
     // Wire MouseMove micro-coalescing (~200Hz max wire rate, 0ms first-move latency)
     private var lastWireNx = -1
@@ -128,7 +133,56 @@ class PrecisionTouchLayer(
     private var twoSpan = 0f
     private var scrollAccumX = 0f
     private var scrollAccumY = 0f
-    private var twoMoved = false
+    private var pendingTwoFingerTapAt: Long? = null
+    private var pendingTapCenterX = 0f
+    private var pendingTapCenterY = 0f
+    private val twoFingerSlop = ViewConfiguration.get(context).scaledDoubleTapSlop
+    private val confirmTwoFingerTap = Runnable {
+        pendingTwoFingerTapAt = null
+        if (!watchOnly && !rightClickModifierHeld && !dragModifierHeld) clickRight()
+    }
+
+    private var secondTwoFingerTap = false
+
+    private fun beginTwoFingerGesture(event: MotionEvent) {
+        twoDownTimeMs = event.eventTime
+        twoCenterX = (event.getX(0) + event.getX(1)) * 0.5f
+        twoCenterY = (event.getY(0) + event.getY(1)) * 0.5f
+        twoSpan = hypot(event.getX(0) - event.getX(1), event.getY(0) - event.getY(1))
+        twoDownCenterX = twoCenterX
+        twoDownCenterY = twoCenterY
+        twoDownSpan = twoSpan
+        scrollAccumX = 0f
+        scrollAccumY = 0f
+        gesture = Gesture.TwoFingerPending
+
+        // Match on the second press, so the timer cannot fire a right click mid-zoom.
+        val first = pendingTwoFingerTapAt
+        secondTwoFingerTap = first != null && twoDownTimeMs - first <= doubleTapTimeout &&
+            hypot(twoCenterX - pendingTapCenterX, twoCenterY - pendingTapCenterY) <= twoFingerSlop
+        if (first != null) {
+            handlerMain.removeCallbacks(confirmTwoFingerTap)
+            pendingTwoFingerTapAt = null
+            if (!secondTwoFingerTap) confirmTwoFingerTap.run()
+        }
+    }
+
+    private fun finishTwoFingerTap(now: Long) {
+        if (now - twoDownTimeMs >= 280L) return
+        when {
+            trackpadOnly -> clickRight()
+            secondTwoFingerTap -> {
+                stageProvider()?.toggleZoomAt(twoDownCenterX, twoDownCenterY)
+                performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+            }
+            else -> {
+                pendingTwoFingerTapAt = now
+                pendingTapCenterX = twoDownCenterX
+                pendingTapCenterY = twoDownCenterY
+                handlerMain.postDelayed(confirmTwoFingerTap, doubleTapTimeout)
+            }
+        }
+    }
 
     // Inertial scroll via Choreographer
     private var velocityTracker: VelocityTracker? = null
@@ -230,6 +284,8 @@ class PrecisionTouchLayer(
     }
 
     fun cancelGesture() {
+        handlerMain.removeCallbacks(confirmTwoFingerTap)
+        pendingTwoFingerTapAt = null
         handlerMain.removeCallbacks(longPressRunnable)
         removeCallbacks(flushWireRunnable)
         flushScheduled = false
@@ -326,7 +382,6 @@ class PrecisionTouchLayer(
     }
 
     private fun triggerRipple(color: Int) {
-        if (trackpadOnly) return
         stageProvider()?.triggerTapRipple(accelerator.currentNormX, accelerator.currentNormY, color)
     }
 
@@ -397,17 +452,7 @@ class PrecisionTouchLayer(
                 }
                 pendingTapDrag = false
                 if (event.pointerCount == 2) {
-                    twoDownTimeMs = nowMs
-                    twoCenterX = (event.getX(0) + event.getX(1)) * 0.5f
-                    twoCenterY = (event.getY(0) + event.getY(1)) * 0.5f
-                    twoSpan = hypot(event.getX(0) - event.getX(1), event.getY(0) - event.getY(1))
-                    twoDownCenterX = twoCenterX
-                    twoDownCenterY = twoCenterY
-                    twoDownSpan = twoSpan
-                    scrollAccumX = 0f
-                    scrollAccumY = 0f
-                    twoMoved = false
-                    gesture = Gesture.TwoFingerPending
+                    beginTwoFingerGesture(event)
                     velocityTracker?.addMovement(event)
                 } else if (event.pointerCount == 3 && (trackpadOnly || inputMode == TouchInputMode.Trackpad)) {
                     prevX = (event.getX(0) + event.getX(1) + event.getX(2)) / 3f
@@ -472,6 +517,10 @@ class PrecisionTouchLayer(
                         if (gesture == Gesture.DirectTap && hypot(event.x - downX, event.y - downY) > touchSlop) {
                             handlerMain.removeCallbacks(longPressRunnable)
                             movedBeyondSlop = true
+                            if (rightClickModifierHeld) {
+                                gesture = Gesture.Consumed
+                                return true
+                            }
                             leftButtonHeld = true
                             sendButtonImmediate(0, true)
                             gesture = Gesture.DirectDrag
@@ -492,13 +541,11 @@ class PrecisionTouchLayer(
                                 val spanDiff = abs(span - twoDownSpan)
                                 if (!trackpadOnly && spanDiff > touchSlop * 1.2f && spanDiff > centerMove * 0.7f) {
                                     gesture = Gesture.TwoFingerPinch
-                                    twoMoved = true
                                     twoCenterX = cx
                                     twoCenterY = cy
                                     twoSpan = span
                                 } else if (centerMove > touchSlop * 0.8f) {
                                     gesture = Gesture.TwoFingerScroll
-                                    twoMoved = true
                                     twoCenterX = cx
                                     twoCenterY = cy
                                     twoSpan = span
@@ -567,10 +614,7 @@ class PrecisionTouchLayer(
                 flushPendingWireMove()
                 when (gesture) {
                     Gesture.TwoFingerPending -> {
-                        if (!twoMoved && (nowMs - twoDownTimeMs) < 280L) {
-                            performClickRight()
-                            performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
-                        }
+                        finishTwoFingerTap(nowMs)
                         gesture = Gesture.Consumed
                     }
                     Gesture.TwoFingerScroll -> {
@@ -683,16 +727,19 @@ class PrecisionTouchLayer(
         if (trackpadOnly) return true
         when (event.actionMasked) {
             MotionEvent.ACTION_POINTER_DOWN -> if (event.pointerCount == 2) {
-                twoCenterX = (event.getX(0) + event.getX(1)) * 0.5f
-                twoCenterY = (event.getY(0) + event.getY(1)) * 0.5f
-                twoSpan = hypot(event.getX(0) - event.getX(1), event.getY(0) - event.getY(1))
-                gesture = Gesture.TwoFingerPinch
+                beginTwoFingerGesture(event)
+            } else {
+                gesture = Gesture.Consumed
             }
-            MotionEvent.ACTION_MOVE -> if (gesture == Gesture.TwoFingerPinch && event.pointerCount == 2) {
+            MotionEvent.ACTION_MOVE -> if (event.pointerCount == 2 && gesture != Gesture.Consumed) {
                 val stage = stageProvider() ?: return true
                 val cx = (event.getX(0) + event.getX(1)) * 0.5f
                 val cy = (event.getY(0) + event.getY(1)) * 0.5f
                 val span = hypot(event.getX(0) - event.getX(1), event.getY(0) - event.getY(1))
+                if (gesture == Gesture.TwoFingerPending &&
+                    hypot(cx - twoDownCenterX, cy - twoDownCenterY) < touchSlop && abs(span - twoDownSpan) < touchSlop
+                ) return true
+                gesture = Gesture.TwoFingerPinch
                 if (twoSpan > 20f) {
                     val factor = span / twoSpan
                     stage.setZoomAndPan((stage.zoomScale * factor).coerceIn(1f, 4f), stage.panX + (cx - twoCenterX), stage.panY + (cy - twoCenterY))
@@ -701,7 +748,14 @@ class PrecisionTouchLayer(
                 twoCenterY = cy
                 twoSpan = span
             }
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> gesture = Gesture.Idle
+            MotionEvent.ACTION_POINTER_UP -> {
+                if (gesture == Gesture.TwoFingerPending) {
+                    finishTwoFingerTap(event.eventTime)
+                }
+                gesture = Gesture.Consumed
+            }
+            MotionEvent.ACTION_UP -> gesture = Gesture.Idle
+            MotionEvent.ACTION_CANCEL -> cancelGesture()
         }
         return true
     }

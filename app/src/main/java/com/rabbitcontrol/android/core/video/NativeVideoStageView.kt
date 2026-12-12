@@ -36,6 +36,10 @@ class NativeVideoStageView(
     private val cursorView = HardwareCursorOverlayView(context, density, cursorHotspotPx)
     private val rippleSizePx = (52f * density).roundToInt().coerceAtLeast(32)
     private val rippleView = TapRippleOverlayView(context, density)
+    private val dragRing = TapRippleOverlayView(context, density).apply {
+        setRippleColor(0xFF34C759.toInt())
+    }
+    private val ringSize = (34f * density).roundToInt()
 
     private var videoWidth = 1920
     private var videoHeight = 1080
@@ -66,6 +70,7 @@ class NativeVideoStageView(
 
         val cursorW = (20f * density).roundToInt().coerceAtLeast(16)
         val cursorH = (26f * density).roundToInt().coerceAtLeast(20)
+        addView(dragRing, LayoutParams(ringSize, ringSize, Gravity.TOP or Gravity.START))
         addView(cursorView, LayoutParams(cursorW, cursorH, Gravity.TOP or Gravity.START))
         addView(rippleView, LayoutParams(rippleSizePx, rippleSizePx, Gravity.TOP or Gravity.START))
 
@@ -131,16 +136,25 @@ class NativeVideoStageView(
         }
     }
 
+    fun setDragIndicator(dragging: Boolean) {
+        dragRing.visibility = if (dragging) View.VISIBLE else View.GONE
+        if (dragging) syncCursorTranslation()
+    }
+
     private fun syncCursorTranslation() {
-        if (!cursorVisible || width <= 0 || height <= 0 || baseStageWidth <= 1 || baseStageHeight <= 1) {
+        if ((!cursorVisible && dragRing.visibility != View.VISIBLE) || width <= 0 || height <= 0 || baseStageWidth <= 1 || baseStageHeight <= 1) {
             return
         }
         val (vx, vy) = mapNormalizedToViewPoint(cursorNormX, cursorNormY)
+        if (dragRing.visibility == View.VISIBLE) {
+            dragRing.translationX = vx - ringSize / 2f
+            dragRing.translationY = vy - ringSize / 2f
+        }
         cursorView.translationX = vx - cursorHotspotPx
         cursorView.translationY = vy - cursorHotspotPx
     }
 
-    fun triggerTapRipple(normX: Int, normY: Int, color: Int) {
+    fun triggerTapRipple(normX: Int, normY: Int, color: Int, durationMs: Long = 220L) {
         if (width <= 0 || height <= 0 || baseStageWidth <= 1 || baseStageHeight <= 1) return
         val (vx, vy) = mapNormalizedToViewPoint(normX, normY)
         val half = rippleSizePx * 0.5f
@@ -156,10 +170,27 @@ class NativeVideoStageView(
             .scaleX(1f)
             .scaleY(1f)
             .alpha(0f)
-            .setDuration(150L)
+            .setDuration(durationMs)
             .setInterpolator(RIPPLE_INTERPOLATOR)
             .withEndAction { rippleView.visibility = View.GONE }
             .start()
+    }
+
+    fun toggleZoomAt(x: Float, y: Float) {
+        if (zoomScale > 1.02f) {
+            resetZoom()
+            return
+        }
+        // Keep the tapped point under the same spot as the video expands.
+        setZoomAndPan(2f, width / 2f - x, height / 2f - y)
+    }
+
+    fun locateCursor() {
+        if (zoomScale > 1.02f) {
+            val (x, y) = mapNormalizedToViewPoint(cursorNormX, cursorNormY)
+            setZoomAndPan(zoomScale, panX + width / 2f - x, panY + height / 2f - y)
+        }
+        triggerTapRipple(cursorNormX, cursorNormY, 0xFF4C8DFF.toInt(), durationMs = 750L)
     }
 
     fun stepZoomIn(): Float {

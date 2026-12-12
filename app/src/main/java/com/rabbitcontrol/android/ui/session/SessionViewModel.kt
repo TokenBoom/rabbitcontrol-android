@@ -195,6 +195,8 @@ class SessionViewModel(
 
     fun setLeftSlot(index: Int, action: QuickActionKind) = layoutStore.setLeftSlot(index, action)
     fun setRightSlot(index: Int, action: QuickActionKind) = layoutStore.setRightSlot(index, action)
+    fun moveSlot(side: SidebarSide, from: Int, to: Int) = layoutStore.moveSlot(side == SidebarSide.Left, from, to)
+    fun setAutoHideSidebars(enabled: Boolean) = layoutStore.setAutoHideSidebars(enabled)
     fun setShowLandscapeSidebars(show: Boolean) = layoutStore.setShowLandscapeSidebars(show)
     fun markGestureGuideSeen() = layoutStore.markGestureGuideSeen()
     fun setKeymapEnabled(enabled: Boolean) {
@@ -467,6 +469,7 @@ class SessionViewModel(
             QuickActionKind.ZoomIn,
             QuickActionKind.ZoomOut,
             QuickActionKind.ResetZoom,
+            QuickActionKind.LocateCursor,
             QuickActionKind.HoldRightClick,
             QuickActionKind.HoldDrag,
             QuickActionKind.DragLock,

@@ -578,6 +578,14 @@ private fun ControlsTabBody(
         }
     }
 
+    if (sidebarConfig.showLandscapeSidebars) {
+        SessionSwitchRow(
+            stringResource(R.string.cp_auto_hide_sidebars),
+            sidebarConfig.autoHideSidebars,
+            viewModel::setAutoHideSidebars,
+        )
+    }
+
     if (state.privacy.supported) {
         val ctx = LocalContext.current
         val customImagePicker = rememberLauncherForActivityResult(
@@ -763,6 +771,7 @@ private fun ControlsTabBody(
             QuickActionKind.ZoomIn,
             QuickActionKind.ZoomOut,
             QuickActionKind.ResetZoom,
+            QuickActionKind.LocateCursor,
             QuickActionKind.ShowDesktop,
             QuickActionKind.AllWindows,
             QuickActionKind.SwitchWindow,
