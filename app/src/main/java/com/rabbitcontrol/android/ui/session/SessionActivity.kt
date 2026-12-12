@@ -33,6 +33,7 @@ import com.rabbitcontrol.android.core.i18n.AppLocaleManager
 import com.rabbitcontrol.android.core.i18n.AppStrings
 import com.rabbitcontrol.android.core.session.SessionStatus
 import com.rabbitcontrol.android.core.session.needsDesktopMedia
+import com.rabbitcontrol.android.ui.session.window.WindowModeScreen
 import com.rabbitcontrol.android.ui.components.AppLockOverlay
 import com.rabbitcontrol.android.ui.components.RabbitToast
 import com.rabbitcontrol.android.ui.components.RabbitToastHost
@@ -81,7 +82,8 @@ class SessionActivity : FragmentActivity() {
             val prefs by viewModel.prefs.collectAsStateWithLifecycle()
             val session by viewModel.sessionState.collectAsStateWithLifecycle()
             val appLock by appLockStore.state.collectAsStateWithLifecycle()
-            val resumeDesktopMedia = !appLock.locked && session.needsDesktopMedia()
+            val windowMode by viewModel.windowModeState.collectAsStateWithLifecycle()
+            val resumeDesktopMedia = !appLock.locked && !windowMode.active && session.needsDesktopMedia()
             LaunchedEffect(resumeDesktopMedia) {
                 if (resumeDesktopMedia) viewModel.upgradeToDesktop()
             }
@@ -91,14 +93,16 @@ class SessionActivity : FragmentActivity() {
             }
             RabbitTheme(darkTheme = true) {
                 Box(modifier = Modifier.fillMaxSize()) {
-                    DesktopSessionScreen(
+                    if (windowMode.active) {
+                        WindowModeScreen(viewModel = viewModel, onExitSession = { finish() })
+                    } else DesktopSessionScreen(
                         viewModel = viewModel,
                         onOpenTool = { kind ->
                             val route = when (kind) {
                                 DeviceToolKind.FileTransfer -> "transfer"
                                 DeviceToolKind.Terminal -> "terminal"
                                 DeviceToolKind.PortMap -> "portmap"
-                                DeviceToolKind.WatchMode -> return@DesktopSessionScreen
+                                DeviceToolKind.WatchMode, DeviceToolKind.AppWindows -> return@DesktopSessionScreen
                             }
                             startActivity(
                                 Intent(this@SessionActivity, MainActivity::class.java)

@@ -56,6 +56,11 @@ internal object Core {
     external fun sendMouseWheel(delta: Int, horizontal: Boolean)
     external fun sendKey(scancode: Int, pressed: Boolean, modifiers: Int)
 
+    /** Window-mode input for remote app window [windowId]; [kind]: 1 move(x,y) 2 button(btn,pressed) 3 wheel(delta,horizontal) 4 key(scancode,pressed,mods). */
+    external fun sendWindowInput(windowId: Int, kind: Int, a: Int, b: Int, c: Int)
+    external fun attachWindowSurface(streamId: Int, surface: Surface?)
+    external fun startWindowFileDrop(windowId: Int, x: Int, y: Int, path: String, fileName: String?): String
+
     external fun pushClipboardLocal(text: String)
     external fun pushImeSilent(text: String)
     external fun toolCall(requestJson: String): String

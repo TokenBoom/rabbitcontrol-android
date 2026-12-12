@@ -32,6 +32,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Cable
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Computer
@@ -88,6 +89,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.rabbitcontrol.android.R
 import com.rabbitcontrol.android.core.data.DeviceToolKind
+import com.rabbitcontrol.android.core.data.isAvailableFor
 import com.rabbitcontrol.android.core.data.rememberWallpaperImage
 import com.rabbitcontrol.android.core.nativebridge.RemoteDevice
 import com.rabbitcontrol.android.core.session.SessionStatus
@@ -173,6 +175,7 @@ fun DeviceDetailScreen(
     fun triggerTool(kind: DeviceToolKind) {
         when (kind) {
             DeviceToolKind.WatchMode -> enterDesktop(watchOnly = true)
+            DeviceToolKind.AppWindows -> viewModel.startAppWindows(liveDevice) { onOpenTool(kind) }
             DeviceToolKind.FileTransfer, DeviceToolKind.Terminal, DeviceToolKind.PortMap -> {
                 viewModel.startSessionAndNavigate(
                     liveDevice,
@@ -392,7 +395,7 @@ fun DeviceDetailScreen(
                         },
                     )
 
-                    val rows = toolOrder.chunked(2)
+                    val rows = toolOrder.filter { it.isAvailableFor(liveDevice.os) }.chunked(2)
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         rows.forEach { pair ->
                             Row(
@@ -736,7 +739,7 @@ fun DeviceDetailScreen(
                         }
                     }
 
-                    toolOrder.forEach { tool ->
+                    toolOrder.filter { it.isAvailableFor(liveDevice.os) }.forEach { tool ->
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1026,6 +1029,7 @@ private fun formatDetailOs(raw: String): String {
 }
 
 private fun toolIcon(kind: DeviceToolKind): ImageVector = when (kind) {
+    DeviceToolKind.AppWindows -> Icons.Rounded.Apps
     DeviceToolKind.FileTransfer -> Icons.Rounded.FolderOpen
     DeviceToolKind.WatchMode -> Icons.Rounded.Visibility
     DeviceToolKind.Terminal -> Icons.Rounded.Terminal

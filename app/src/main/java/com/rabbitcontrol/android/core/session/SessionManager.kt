@@ -18,6 +18,7 @@ import com.rabbitcontrol.android.core.data.TerminalFontChoice
 import com.rabbitcontrol.android.core.data.WallpaperCache
 import com.rabbitcontrol.android.core.error.RcUiErrorCodec
 import com.rabbitcontrol.android.core.error.RcUiErrorException
+import com.rabbitcontrol.android.core.session.window.WindowModeManager
 import com.rabbitcontrol.android.core.i18n.AppStrings
 import com.rabbitcontrol.android.core.i18n.NativeErrorLocalizer
 import com.rabbitcontrol.android.core.nativebridge.DisplayConfigModel
@@ -290,6 +291,11 @@ class SessionManager(
 
     private val loggedWindowEventKinds = HashSet<String>()
 
+    val windowMode = WindowModeManager(scope)
+
+    @Volatile
+    private var restartWindowMode = false
+
     private val cursorShapeDecoder = RemoteCursorShapeDecoder()
     private var pendingDisconnect: SessionDisconnectInfo? = null
 
@@ -401,6 +407,8 @@ class SessionManager(
             _hostScreenState.value = null
             resetRemoteCursorShape()
             pendingDisconnect = null
+            restartWindowMode = windowMode.state.value.active
+            windowMode.reset()
             loggedWindowEventKinds.clear()
             val isDesktopHost = !deviceOs.equals("android", ignoreCase = true)
             _state.value = ActiveSessionState(
@@ -477,6 +485,10 @@ class SessionManager(
             historyStore.recordRecent(lastRequestTarget)
             historyStore.markConnectedNow(lastRequestTarget)
             if (clipboardEnabled) clipboardBridge.start()
+            if (restartWindowMode) {
+                restartWindowMode = false
+                windowMode.start()
+            }
             SessionForegroundService.startOrUpdate(
                 context,
                 title = AppStrings.get(
@@ -811,6 +823,14 @@ class SessionManager(
         }
     }
 
+    /** Unlocks the owner's locked macOS desktop with the system login password (core v0.2.63+). */
+    fun unlockDesktop(password: String, username: String? = null) {
+        if (password.isEmpty()) return
+        val cmd = JSONObject().put("type", "desktop_unlock").put("password", password)
+        username?.trim()?.takeIf { it.isNotEmpty() }?.let { cmd.put("username", it) }
+        runCatching { Core.sendSessionCommand(cmd.toString()) }
+    }
+
     fun unlockTerminal(password: String, username: String? = null) {
         scope.launch {
             runCatching {
@@ -1135,6 +1155,7 @@ class SessionManager(
         _networkDiagnostics.value = null
         _hostScreenState.value = null
         resetRemoteCursorShape()
+        windowMode.reset()
         _state.value = _state.value.withClearedSession(status)
     }
 
@@ -1549,8 +1570,9 @@ class SessionManager(
                         "invalidPassword=${res.invalidPassword} retryAfter=${res.retryAfterSecs}",
                 )
             }
-            else -> if (SessionUpdateKinds.isWindowModeEvent(kind) && loggedWindowEventKinds.add(kind)) {
-                Log.i("RC_DIAG", "sessionUpdate $kind ignored (window mode not supported on Android yet)")
+            else -> if (SessionUpdateKinds.isWindowModeEvent(kind)) {
+                if (loggedWindowEventKinds.add(kind)) Log.i("RC_DIAG", "sessionUpdate $kind (window mode)")
+                windowMode.handleUpdate(kind, data)
             }
         }
     }

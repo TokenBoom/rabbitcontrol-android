@@ -153,6 +153,14 @@ class DeviceDetailViewModel(
 
     fun disconnectToolsSession(deviceId: String) = sessionManager.disconnectToolsSession(deviceId)
 
+    /** Connects without desktop video and enters single-app window mode. */
+    fun startAppWindows(device: RemoteDevice, onReady: () -> Unit) {
+        startSessionAndNavigate(device, watchOnly = false, toolsOnly = true) {
+            sessionManager.windowMode.start()
+            onReady()
+        }
+    }
+
     fun renameDevice(deviceId: String, alias: String, onDone: (Boolean, String?) -> Unit) {
         viewModelScope.launch {
             runCatching { accountRepository.renameDevice(deviceId, alias) }

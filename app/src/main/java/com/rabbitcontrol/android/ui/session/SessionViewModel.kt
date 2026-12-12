@@ -15,6 +15,7 @@ import com.rabbitcontrol.android.core.data.SessionLayoutStore
 import com.rabbitcontrol.android.core.data.SidebarConfig
 import com.rabbitcontrol.android.core.data.TouchInputMode
 import com.rabbitcontrol.android.core.data.VirtualKeyItem
+import com.rabbitcontrol.android.core.input.RemoteInputRouter
 import com.rabbitcontrol.android.core.input.RemoteKeyDispatcher
 import com.rabbitcontrol.android.core.input.ScancodeMapper
 import com.rabbitcontrol.android.core.nativebridge.HardwareCodecProbe
@@ -24,10 +25,12 @@ import com.rabbitcontrol.android.core.nativebridge.MediaDiagnosticsModel
 import com.rabbitcontrol.android.core.session.ActiveSessionState
 import com.rabbitcontrol.android.core.session.ClipboardSyncBridge
 import com.rabbitcontrol.android.core.session.NetworkDiagnosticsModel
+import com.rabbitcontrol.android.core.session.HostScreenStateModel
 import com.rabbitcontrol.android.core.session.RemoteCursorShape
+import com.rabbitcontrol.android.core.session.window.WindowModeManager
+import com.rabbitcontrol.android.core.session.window.WindowModeState
 import com.rabbitcontrol.android.core.session.SessionManager
 import com.rabbitcontrol.android.core.session.isWaitingForFirstFrame
-import com.rabbitcontrol.android.session.Core
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -53,6 +56,11 @@ class SessionViewModel(
     val media: StateFlow<MediaDiagnosticsModel> = sessionManager.media
     val networkDiagnostics: StateFlow<NetworkDiagnosticsModel?> = sessionManager.networkDiagnostics
     val remoteCursorShape: StateFlow<RemoteCursorShape?> = sessionManager.remoteCursorShape
+    val windowMode: WindowModeManager = sessionManager.windowMode
+    val windowModeState: StateFlow<WindowModeState> = sessionManager.windowMode.state
+    val hostScreenState: StateFlow<HostScreenStateModel?> = sessionManager.hostScreenState
+
+    fun unlockDesktop(password: String, username: String?) = sessionManager.unlockDesktop(password, username)
     val prefs: StateFlow<InteractionPrefs> = prefsStore.state
     val sidebarConfig: StateFlow<SidebarConfig> = layoutStore.sidebarConfig
     val keymapState: StateFlow<KeyMapState> = layoutStore.keymapState
@@ -63,7 +71,7 @@ class SessionViewModel(
     private val _stickyModifiers = MutableStateFlow(0)
     val stickyModifiers: StateFlow<Int> = _stickyModifiers.asStateFlow()
 
-    private val remoteKeys = RemoteKeyDispatcher({ stickyModifiers.value }, ::consumeStickyModifiers, Core::sendKey)
+    private val remoteKeys = RemoteKeyDispatcher({ stickyModifiers.value }, ::consumeStickyModifiers, RemoteInputRouter::key)
 
     fun resetCapsLockInput() = remoteKeys.resetCapsLock()
 
@@ -257,7 +265,7 @@ class SessionViewModel(
         val active = (cur and bit) != 0
         val next = if (active) (cur and bit.inv()) else (cur or bit)
         _stickyModifiers.value = next
-        Core.sendKey(scancode, !active, next)
+        RemoteInputRouter.key(scancode, !active, next)
     }
 
     fun consumeStickyModifiers() {
@@ -285,15 +293,15 @@ class SessionViewModel(
             val needExtra = extraModScancode != null && (extraBit and sticky) == 0
             val mods = sticky or extraBit
             if (needExtra && extraModScancode != null) {
-                Core.sendKey(extraModScancode, true, mods)
+                RemoteInputRouter.key(extraModScancode, true, mods)
                 delay(18L)
             }
-            Core.sendKey(scancode, true, mods)
+            RemoteInputRouter.key(scancode, true, mods)
             delay(28L)
-            Core.sendKey(scancode, false, mods)
+            RemoteInputRouter.key(scancode, false, mods)
             if (needExtra && extraModScancode != null) {
                 delay(18L)
-                Core.sendKey(extraModScancode, false, sticky)
+                RemoteInputRouter.key(extraModScancode, false, sticky)
             }
             if (sticky != 0) {
                 delay(18L)
@@ -311,7 +319,7 @@ class SessionViewModel(
             val newlyPressed = mutableListOf<Int>()
             fun pressExtra(bit: Int, sc: Int) {
                 if ((modBits and bit) != 0 && (sticky and bit) == 0) {
-                    Core.sendKey(sc, true, mods)
+                    RemoteInputRouter.key(sc, true, mods)
                     newlyPressed.add(sc)
                 }
             }
@@ -325,14 +333,14 @@ class SessionViewModel(
             pressExtra(ScancodeMapper.MOD_RIGHT_GUI, ScancodeMapper.SC_RIGHT_GUI)
 
             if (newlyPressed.isNotEmpty()) delay(20L)
-            Core.sendKey(scancode, true, mods)
+            RemoteInputRouter.key(scancode, true, mods)
             delay(35L)
-            Core.sendKey(scancode, false, mods)
+            RemoteInputRouter.key(scancode, false, mods)
 
             if (newlyPressed.isNotEmpty() || sticky != 0) {
                 delay(20L)
                 newlyPressed.asReversed().forEach { sc ->
-                    Core.sendKey(sc, false, sticky)
+                    RemoteInputRouter.key(sc, false, sticky)
                 }
                 if (sticky != 0) {
                     releaseModifierBits(sticky)
@@ -354,15 +362,15 @@ class SessionViewModel(
                 val pressShift = needsShift && !shiftAlreadyActive
                 val mods = sticky or if (needsShift) ScancodeMapper.MOD_LEFT_SHIFT else 0
                 if (pressShift) {
-                    Core.sendKey(ScancodeMapper.SC_LEFT_SHIFT, true, mods)
+                    RemoteInputRouter.key(ScancodeMapper.SC_LEFT_SHIFT, true, mods)
                     delay(14L)
                 }
-                Core.sendKey(sc, true, mods)
+                RemoteInputRouter.key(sc, true, mods)
                 delay(16L)
-                Core.sendKey(sc, false, mods)
+                RemoteInputRouter.key(sc, false, mods)
                 if (pressShift) {
                     delay(14L)
-                    Core.sendKey(ScancodeMapper.SC_LEFT_SHIFT, false, sticky)
+                    RemoteInputRouter.key(ScancodeMapper.SC_LEFT_SHIFT, false, sticky)
                 }
                 delay(12L)
             }
@@ -379,7 +387,7 @@ class SessionViewModel(
         virtualKeyPressTimestamps[scancode] = now
         val mods = _stickyModifiers.value
         keyActionQueue.trySend {
-            Core.sendKey(scancode, true, mods)
+            RemoteInputRouter.key(scancode, true, mods)
         }
     }
 
@@ -387,7 +395,7 @@ class SessionViewModel(
         if (sessionState.value.watchOnly) return
         val mods = _stickyModifiers.value
         keyActionQueue.trySend {
-            Core.sendKey(scancode, true, mods)
+            RemoteInputRouter.key(scancode, true, mods)
         }
     }
 
@@ -400,7 +408,7 @@ class SessionViewModel(
         if (shouldConsume) _stickyModifiers.value = 0
         keyActionQueue.trySend {
             if (remainingHoldMs > 0L) delay(remainingHoldMs)
-            Core.sendKey(scancode, false, sticky)
+            RemoteInputRouter.key(scancode, false, sticky)
             if (shouldConsume) {
                 delay(18L)
                 releaseModifierBits(sticky)
@@ -415,14 +423,14 @@ class SessionViewModel(
     }
 
     private fun releaseModifierBits(bits: Int) {
-        if ((bits and ScancodeMapper.MOD_LEFT_CTRL) != 0) Core.sendKey(ScancodeMapper.SC_LEFT_CTRL, false, 0)
-        if ((bits and ScancodeMapper.MOD_RIGHT_CTRL) != 0) Core.sendKey(ScancodeMapper.SC_RIGHT_CTRL, false, 0)
-        if ((bits and ScancodeMapper.MOD_LEFT_SHIFT) != 0) Core.sendKey(ScancodeMapper.SC_LEFT_SHIFT, false, 0)
-        if ((bits and ScancodeMapper.MOD_RIGHT_SHIFT) != 0) Core.sendKey(ScancodeMapper.SC_RIGHT_SHIFT, false, 0)
-        if ((bits and ScancodeMapper.MOD_LEFT_ALT) != 0) Core.sendKey(ScancodeMapper.SC_LEFT_ALT, false, 0)
-        if ((bits and ScancodeMapper.MOD_RIGHT_ALT) != 0) Core.sendKey(ScancodeMapper.SC_RIGHT_ALT, false, 0)
-        if ((bits and ScancodeMapper.MOD_LEFT_GUI) != 0) Core.sendKey(ScancodeMapper.SC_LEFT_GUI, false, 0)
-        if ((bits and ScancodeMapper.MOD_RIGHT_GUI) != 0) Core.sendKey(ScancodeMapper.SC_RIGHT_GUI, false, 0)
+        if ((bits and ScancodeMapper.MOD_LEFT_CTRL) != 0) RemoteInputRouter.key(ScancodeMapper.SC_LEFT_CTRL, false, 0)
+        if ((bits and ScancodeMapper.MOD_RIGHT_CTRL) != 0) RemoteInputRouter.key(ScancodeMapper.SC_RIGHT_CTRL, false, 0)
+        if ((bits and ScancodeMapper.MOD_LEFT_SHIFT) != 0) RemoteInputRouter.key(ScancodeMapper.SC_LEFT_SHIFT, false, 0)
+        if ((bits and ScancodeMapper.MOD_RIGHT_SHIFT) != 0) RemoteInputRouter.key(ScancodeMapper.SC_RIGHT_SHIFT, false, 0)
+        if ((bits and ScancodeMapper.MOD_LEFT_ALT) != 0) RemoteInputRouter.key(ScancodeMapper.SC_LEFT_ALT, false, 0)
+        if ((bits and ScancodeMapper.MOD_RIGHT_ALT) != 0) RemoteInputRouter.key(ScancodeMapper.SC_RIGHT_ALT, false, 0)
+        if ((bits and ScancodeMapper.MOD_LEFT_GUI) != 0) RemoteInputRouter.key(ScancodeMapper.SC_LEFT_GUI, false, 0)
+        if ((bits and ScancodeMapper.MOD_RIGHT_GUI) != 0) RemoteInputRouter.key(ScancodeMapper.SC_RIGHT_GUI, false, 0)
     }
 
     fun executeShortcutKey(action: QuickActionKind) {
@@ -458,19 +466,19 @@ class SessionViewModel(
             QuickActionKind.Enter -> sendKeyCombo(ScancodeMapper.SC_ENTER, 0)
             QuickActionKind.Escape -> sendKeyCombo(ScancodeMapper.SC_ESC, 0)
             QuickActionKind.LeftClick -> {
-                Core.sendMouseButton(0, true)
-                Core.sendMouseButton(0, false)
+                RemoteInputRouter.button(0, true)
+                RemoteInputRouter.button(0, false)
             }
             QuickActionKind.RightClick -> {
-                Core.sendMouseButton(1, true)
-                Core.sendMouseButton(1, false)
+                RemoteInputRouter.button(1, true)
+                RemoteInputRouter.button(1, false)
             }
             QuickActionKind.MiddleClick -> {
-                Core.sendMouseButton(2, true)
-                Core.sendMouseButton(2, false)
+                RemoteInputRouter.button(2, true)
+                RemoteInputRouter.button(2, false)
             }
-            QuickActionKind.ScrollUp -> Core.sendMouseWheel(3, false)
-            QuickActionKind.ScrollDown -> Core.sendMouseWheel(-3, false)
+            QuickActionKind.ScrollUp -> RemoteInputRouter.wheel(3, false)
+            QuickActionKind.ScrollDown -> RemoteInputRouter.wheel(-3, false)
             QuickActionKind.ToggleTouchMode -> {
                 val next = if (prefs.value.touchMode == TouchInputMode.Trackpad) {
                     TouchInputMode.DirectTouch
