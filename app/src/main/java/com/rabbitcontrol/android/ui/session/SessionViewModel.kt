@@ -222,6 +222,7 @@ class SessionViewModel(
     fun disconnect(lockRemote: Boolean) = sessionManager.disconnect(lockRemote)
 
     fun toggleStickyModifier(bit: Int, scancode: Int) {
+        if (sessionState.value.watchOnly) return
         val cur = _stickyModifiers.value
         val active = (cur and bit) != 0
         val next = if (active) (cur and bit.inv()) else (cur or bit)
@@ -246,6 +247,7 @@ class SessionViewModel(
     }
 
     fun tapKey(scancode: Int, extraModBit: Int = 0, extraModScancode: Int? = null) {
+        if (sessionState.value.watchOnly) return
         val sticky = _stickyModifiers.value
         if (sticky != 0) _stickyModifiers.value = 0
         val extraBit = extraModBit or (extraModScancode?.let(ScancodeMapper::modifierBitForScancode) ?: 0)
@@ -271,6 +273,7 @@ class SessionViewModel(
     }
 
     fun sendKeyCombo(scancode: Int, modBits: Int) {
+        if (sessionState.value.watchOnly) return
         val sticky = _stickyModifiers.value
         if (sticky != 0) _stickyModifiers.value = 0
         val mods = sticky or modBits
@@ -309,6 +312,7 @@ class SessionViewModel(
     }
 
     fun sendAsciiText(text: String) {
+        if (sessionState.value.watchOnly) return
         if (text.isEmpty()) return
         val sticky = _stickyModifiers.value
         if (sticky != 0) _stickyModifiers.value = 0
@@ -340,6 +344,7 @@ class SessionViewModel(
     }
 
     fun pressVirtualKey(scancode: Int) {
+        if (sessionState.value.watchOnly) return
         val now = System.currentTimeMillis()
         virtualKeyPressTimestamps[scancode] = now
         val mods = _stickyModifiers.value
@@ -349,6 +354,7 @@ class SessionViewModel(
     }
 
     fun repeatVirtualKey(scancode: Int) {
+        if (sessionState.value.watchOnly) return
         val mods = _stickyModifiers.value
         keyActionQueue.trySend {
             Core.sendKey(scancode, true, mods)
@@ -390,6 +396,7 @@ class SessionViewModel(
     }
 
     fun executeShortcutKey(action: QuickActionKind) {
+        if (sessionState.value.watchOnly) return
         val isMac = ScancodeMapper.isMacOsTarget(sessionState.value.deviceOs)
         val primaryMod = if (isMac) ScancodeMapper.MOD_LEFT_GUI else ScancodeMapper.MOD_LEFT_CTRL
         when (action) {
@@ -458,5 +465,5 @@ class SessionViewModel(
         }
     }
 
-    fun pushPhoneClipboard(): Boolean = clipboardBridge.pushCurrentClipboardNow()
+    fun pushPhoneClipboard(): Boolean = !sessionState.value.watchOnly && clipboardBridge.pushCurrentClipboardNow()
 }
