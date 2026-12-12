@@ -57,7 +57,7 @@ class PreviewActivity : Activity(), SurfaceHolder.Callback {
             // This monitor exercises the wire encoder locally. A live sink will enqueue
             // typed InputEvents directly on SessionHandle's urgent input path.
             if (kind != 0) {
-                val eventBytes = Core.encodeInput(kind, a, b)
+                val eventBytes = runCatching { Core.encodeInput(kind, a, b) }.getOrElse { return@TouchPad }
                 val action = if (kind == 2) {
                     AppStrings.get(R.string.preview_action_scroll, "滚动 $a 行", a)
                 } else {
