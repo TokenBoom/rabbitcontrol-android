@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -253,12 +254,26 @@ fun SecuritySettingsScreen(
                     )
                 }
                 Spacer(modifier = Modifier.height(6.dp))
-                RabbitSwitchRow(
-                    title = stringResource(R.string.sec_mtls_default_title),
-                    subtitle = stringResource(R.string.sec_mtls_default_sub),
-                    checked = prefs.encryptByDefault,
-                    onCheckedChange = { on -> prefsStore.update { it.copy(encryptByDefault = on) } },
-                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 52.dp)
+                        .padding(vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            stringResource(R.string.sec_mtls_default_title),
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = palette.text,
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(stringResource(R.string.sec_mtls_default_sub), fontSize = 12.sp, color = palette.muted)
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    RabbitStatusPill(label = stringResource(R.string.sec_mtls_enforced_badge), tone = StatusTone.Success)
+                }
                 HorizontalDivider(color = palette.line, thickness = 1.dp)
                 RabbitSwitchRow(
                     title = stringResource(R.string.sec_lock_on_disconnect_title),

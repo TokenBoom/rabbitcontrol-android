@@ -1049,8 +1049,9 @@
     <string name="sec_lock_on">已開啟</string>
     <string name="sec_lock_off">未開啟</string>
     <string name="sec_session_section">遠控工作階段安全</string>
-    <string name="sec_mtls_default_title">預設開啟 mTLS 端對端加密</string>
-    <string name="sec_mtls_default_sub">建立工作階段時雙向驗證裝置憑證並加密傳輸串流</string>
+    <string name="sec_mtls_default_title">加密連線 (mTLS 1.3)</string>
+    <string name="sec_mtls_default_sub">區域網路、P2P 與中繼連線均強制雙向驗證裝置憑證並加密傳輸</string>
+    <string name="sec_mtls_enforced_badge">已強制開啟</string>
     <string name="sec_lock_on_disconnect_title">中斷連線時預設勾選鎖定遠端螢幕</string>
     <string name="sec_lock_on_disconnect_sub">結束遠控確認視窗時自動預選鎖定保護</string>
     <string name="sec_cert_section">本機裝置憑證 (mTLS)</string>
