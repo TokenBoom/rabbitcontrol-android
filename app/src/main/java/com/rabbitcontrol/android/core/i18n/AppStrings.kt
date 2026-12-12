@@ -26,6 +26,13 @@ object NativeErrorLocalizer {
     fun localize(raw: String): String {
         val trimmed = raw.trim()
         if (trimmed.isEmpty()) return trimmed
+        fileAlreadyExistsTarget(trimmed)?.let { target ->
+            return if (target.isEmpty()) {
+                AppStrings.get(R.string.ft_err_already_exists, "目标位置已存在同名文件")
+            } else {
+                AppStrings.get(R.string.ft_err_already_exists_path, "目标位置已存在同名文件：$target", target)
+            }
+        }
         if (AppLocaleManager.localizedContext() == null) return trimmed
         if (AppLocaleManager.activeLanguageMode() == AppLanguageMode.SimplifiedChinese) {
             return trimmed
@@ -53,5 +60,12 @@ object NativeErrorLocalizer {
         } else {
             trimmed
         }
+    }
+
+    /** core v0.2.75 `ConflictPolicy::Fail` reports `file.already_exists: <path>`; returns the path (possibly empty) or null. */
+    internal fun fileAlreadyExistsTarget(raw: String): String? {
+        val prefix = "file.already_exists"
+        if (!raw.startsWith(prefix)) return null
+        return raw.removePrefix(prefix).trimStart(':', ' ').trim()
     }
 }
