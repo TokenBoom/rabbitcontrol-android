@@ -79,11 +79,10 @@ internal object NetworkRouteMonitor {
 
                     override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
                         if (!initialized || lastNetworkHandle != network.networkHandle) return
-                        val signature = buildString {
-                            append(linkProperties.interfaceName.orEmpty())
-                            append('|')
-                            append(linkProperties.linkAddresses.joinToString(",") { it.address.hostAddress.orEmpty() })
-                        }
+                        val signature = NetworkInterfaceSnapshotBuilder.routeFingerprint(
+                            linkProperties.interfaceName,
+                            linkProperties.linkAddresses.mapNotNull { it.toRawAddressRecord() },
+                        )
                         val prev = lastLinkSignature
                         lastLinkSignature = signature
                         if (prev != null && prev != signature) {

@@ -316,7 +316,10 @@ internal object NsdLanDiscovery {
         }
         val port = serviceInfo.port
         if (port !in 1..65535) return emptyList()
-        return hosts.mapNotNull { host -> formatSocketAddress(host, port) }.distinct()
+        return hosts
+            .sortedBy { host -> if (host !is Inet6Address) 0 else if (NetworkAddressFormat.isIpv6Ula(host.hostAddress.orEmpty())) 2 else 1 }
+            .mapNotNull { host -> formatSocketAddress(host, port) }
+            .distinct()
     }
 
     private fun formatSocketAddress(host: InetAddress, port: Int): String? {
@@ -325,8 +328,8 @@ internal object NsdLanDiscovery {
         }
         val raw = host.hostAddress?.substringBefore('%')?.trim()?.takeIf { it.isNotEmpty() } ?: return null
         if (raw.startsWith("::ffff:", ignoreCase = true)) return null
-        val normalized = if (host is Inet6Address || raw.contains(':')) "[$raw]:$port" else "$raw:$port"
-        return normalized
+        if (host is Inet6Address && NetworkAddressFormat.isIpv6LinkLocal(raw)) return null
+        return NetworkAddressFormat.authority(raw, port)
     }
 
     private fun injectCachedPeersLocked() {
