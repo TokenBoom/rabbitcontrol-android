@@ -117,7 +117,6 @@ data class InteractionPrefs(
     val stillRefinementEnabled: Boolean = true,
     val upnpEnabled: Boolean = false,
     val connectionMode: ConnectionModePref = ConnectionModePref.Auto,
-    val encryptByDefault: Boolean = true,
     val autoLockRemoteOnDisconnect: Boolean = false,
     val terminalFontSizeSp: Int = 12,
     val terminalFontId: String = "",
@@ -143,6 +142,9 @@ class InteractionPrefsStore(context: Context) {
     }
 
     private fun load(): InteractionPrefs {
+        if (!prefs.getBoolean(KEY_LEGACY_ENCRYPT_BY_DEFAULT, true)) {
+            prefs.edit().putBoolean(KEY_LEGACY_ENCRYPT_BY_DEFAULT, true).apply()
+        }
         val touchMode = TouchInputMode.entries.getOrNull(prefs.getInt("touch_mode", 0))
             ?: TouchInputMode.Trackpad
         val orientationPrefName = prefs.getString("orientation_pref_v2", null)
@@ -173,7 +175,6 @@ class InteractionPrefsStore(context: Context) {
             stillRefinementEnabled = prefs.getBoolean("still_refinement_enabled", true),
             upnpEnabled = prefs.getBoolean("upnp_enabled", false),
             connectionMode = connectionMode,
-            encryptByDefault = prefs.getBoolean("encrypt_by_default", true),
             autoLockRemoteOnDisconnect = prefs.getBoolean("auto_lock_remote_on_disconnect", false),
             terminalFontSizeSp = prefs.getInt("terminal_font_size_sp", 12).coerceIn(10, 20),
             terminalFontId = prefs.getString("terminal_font_id", "").orEmpty(),
@@ -207,7 +208,7 @@ class InteractionPrefsStore(context: Context) {
             .putBoolean("still_refinement_enabled", next.stillRefinementEnabled)
             .putBoolean("upnp_enabled", next.upnpEnabled)
             .putString("connection_mode", next.connectionMode.wireValue)
-            .putBoolean("encrypt_by_default", next.encryptByDefault)
+            .putBoolean(KEY_LEGACY_ENCRYPT_BY_DEFAULT, true)
             .putBoolean("auto_lock_remote_on_disconnect", next.autoLockRemoteOnDisconnect)
             .putInt("terminal_font_size_sp", next.terminalFontSizeSp)
             .putString("terminal_font_id", next.terminalFontId)
@@ -223,5 +224,8 @@ class InteractionPrefsStore(context: Context) {
 
     private companion object {
         const val KEY_ALIAS_HOST_PW = "rabbitcontrol.host.pw.v1"
+
+        /** mTLS 1.3 is mandatory since core v0.2.73; legacy `false` values are normalized to `true`. */
+        const val KEY_LEGACY_ENCRYPT_BY_DEFAULT = "encrypt_by_default"
     }
 }

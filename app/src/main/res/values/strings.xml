@@ -1049,8 +1049,9 @@
     <string name="sec_lock_on">Enabled</string>
     <string name="sec_lock_off">Off</string>
     <string name="sec_session_section">Session Security</string>
-    <string name="sec_mtls_default_title">Encrypt Connections by Default (mTLS)</string>
-    <string name="sec_mtls_default_sub">Authenticate peers and encrypt session traffic with device certificates</string>
+    <string name="sec_mtls_default_title">Encrypted Connections (mTLS 1.3)</string>
+    <string name="sec_mtls_default_sub">All LAN, P2P and relay connections always authenticate device certificates and encrypt traffic</string>
+    <string name="sec_mtls_enforced_badge">Always on</string>
     <string name="sec_lock_on_disconnect_title">Lock Remote Screen on Disconnect</string>
     <string name="sec_lock_on_disconnect_sub">Default choice checked in session exit confirmation</string>
     <string name="sec_cert_section">Device mTLS Certificate</string>

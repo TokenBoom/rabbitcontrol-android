@@ -320,7 +320,6 @@ class SessionManager(
         password: String? = null,
         forceRelay: Boolean = false,
         toolsOnly: Boolean = false,
-        encryptConnection: Boolean? = null,
         terminalListOnly: Boolean = false,
         takeover: Boolean = false,
     ): Result<Unit> {
@@ -341,7 +340,7 @@ class SessionManager(
             nativeSessionMutex.withLock {
                 openSession(
                     requestId, targetId, deviceName, deviceOs, watchOnly,
-                    password, forceRelay, toolsOnly, encryptConnection, takeover,
+                    password, forceRelay, toolsOnly, takeover,
                 )
             }
         }
@@ -360,13 +359,11 @@ class SessionManager(
         password: String?,
         forceRelay: Boolean,
         toolsOnly: Boolean,
-        encryptConnection: Boolean?,
         takeover: Boolean,
     ): Result<Unit> {
         val prefs = prefsStore.state.value
         val effectiveMode = if (forceRelay) ConnectionModePref.TcpRelay else prefs.connectionMode
         val effectiveForceRelay = forceRelay || effectiveMode == ConnectionModePref.TcpRelay
-        val effEncrypt = encryptConnection ?: prefs.encryptByDefault
         NativeRuntimeBootstrap.ensureReady(context)
         val previousPoll = synchronized(lifecycleLock) {
             if (requestId != lifecycleId) return cancelledSession()
@@ -419,7 +416,7 @@ class SessionManager(
             .put("watchOnly", watchOnly)
             .put("forceRelay", effectiveForceRelay)
             .put("connectionMode", effectiveMode.wireValue)
-            .put("encryptConnection", effEncrypt)
+            .put("encryptConnection", true)
             .put("toolsOnly", toolsOnly)
             .put("audioEnabled", prefs.audioEnabledDefault)
             .put("clipboardEnabled", prefs.clipboardEnabledDefault)
