@@ -102,6 +102,7 @@
     <string name="host_notif_text">Allows authorized devices to view or control this phone</string>
     <string name="host_notif_stop">Stop Host</string>
     <string name="host_err_projection_denied">Screen sharing permission was not granted</string>
+    <string name="host_err_encoder_init_failed">Hardware video encoder failed to initialize. Retry or switch to H.264.</string>
     <string name="host_err_start_failed">Failed to start host service</string>
 
     <string name="session_notif_channel">Remote Control Session</string>

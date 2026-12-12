@@ -102,6 +102,7 @@
     <string name="host_notif_text">允许其他设备远程查看或控制当前手机</string>
     <string name="host_notif_stop">停止被控</string>
     <string name="host_err_projection_denied">无法获取屏幕共享授权</string>
+    <string name="host_err_encoder_init_failed">硬件视频编码器初始化失败，请重试或改用 H.264</string>
     <string name="host_err_start_failed">启动被控服务失败</string>
 
     <string name="session_notif_channel">远程控制会话</string>
