@@ -275,6 +275,9 @@ class SessionManager(
     private val _media = MutableStateFlow(MediaDiagnosticsModel())
     val media: StateFlow<MediaDiagnosticsModel> = _media.asStateFlow()
 
+    private val _networkDiagnostics = MutableStateFlow<NetworkDiagnosticsModel?>(null)
+    val networkDiagnostics: StateFlow<NetworkDiagnosticsModel?> = _networkDiagnostics.asStateFlow()
+
     @Volatile
     private var mediaDiagnosticsVisible: Boolean = false
 
@@ -372,6 +375,7 @@ class SessionManager(
             acquireMulticastLock()
             _hud.value = HudSnapshotModel()
             _media.value = MediaDiagnosticsModel()
+            _networkDiagnostics.value = null
             val isDesktopHost = !deviceOs.equals("android", ignoreCase = true)
             _state.value = ActiveSessionState(
                 targetId = targetId,
@@ -1097,6 +1101,7 @@ class SessionManager(
         _portMapRules.value = emptyList()
         _hud.value = HudSnapshotModel()
         _media.value = MediaDiagnosticsModel()
+        _networkDiagnostics.value = null
         _state.value = _state.value.withClearedSession(status)
     }
 
@@ -1252,6 +1257,16 @@ class SessionManager(
                     _hud.value = nextHud
                 }
             }
+            "network_diagnostics" -> if (data != null) {
+                val diag = NetworkDiagnosticsFormatter.parse(data)
+                Log.i(
+                    "RC_DIAG",
+                    "sessionUpdate network_diagnostics self=${diag.selfNatType}/${diag.selfNatFiltering} " +
+                        "peer=${diag.peerNatType}/${diag.peerNatFiltering} transport=${diag.activeTransport} " +
+                        "stages=${diag.stages.size} failReasons=${diag.directFailReasons.size}",
+                )
+                _networkDiagnostics.value = diag
+            }
             "display_config" -> if (data != null) {
                 val nextDc = parseDisplayConfig(data)
                 _state.value = _state.value.copy(displayConfig = nextDc)
@@ -1355,6 +1370,7 @@ class SessionManager(
                 }
             }
             "reconnecting" -> if (data != null) {
+                _networkDiagnostics.value = null
                 val attempt = data.optInt("attempt", 1)
                 val maxAttempts = data.optInt("max_attempts", 3)
                 val rawReason = data.optString("reason")

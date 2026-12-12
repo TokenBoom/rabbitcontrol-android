@@ -45,6 +45,7 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -67,6 +68,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
@@ -126,6 +128,8 @@ import com.rabbitcontrol.android.core.nativebridge.HudSnapshotModel
 import com.rabbitcontrol.android.core.nativebridge.MediaDiagnosticsModel
 import com.rabbitcontrol.android.core.nativebridge.NegotiatedStreamInfo
 import com.rabbitcontrol.android.core.nativebridge.formatVideoCodecLabel
+import com.rabbitcontrol.android.core.session.NetworkDiagnosticsFormatter
+import com.rabbitcontrol.android.core.session.NetworkDiagnosticsModel
 import com.rabbitcontrol.android.core.session.SessionStatus
 import com.rabbitcontrol.android.core.session.formatSessionErrorDetail
 import com.rabbitcontrol.android.core.session.isWaitingForFirstFrame
@@ -429,6 +433,7 @@ fun DesktopSessionScreen(
                         LiveMiniHudBadge(
                             hudFlow = viewModel.hud,
                             mediaFlow = viewModel.media,
+                            networkDiagnosticsFlow = viewModel.networkDiagnostics,
                             displayConfig = state.displayConfig,
                             negotiated = state.negotiated,
                             preferHardware = prefs.preferHardwareDecode,
@@ -1506,6 +1511,7 @@ private fun ZoomBadge(
 private fun LiveMiniHudBadge(
     hudFlow: StateFlow<HudSnapshotModel>,
     mediaFlow: StateFlow<MediaDiagnosticsModel>,
+    networkDiagnosticsFlow: StateFlow<NetworkDiagnosticsModel?>,
     displayConfig: DisplayConfigModel?,
     negotiated: NegotiatedStreamInfo?,
     preferHardware: Boolean,
@@ -1514,6 +1520,7 @@ private fun LiveMiniHudBadge(
 ) {
     val hud by hudFlow.collectAsStateWithLifecycle()
     val media by mediaFlow.collectAsStateWithLifecycle()
+    val networkDiagnostics by networkDiagnosticsFlow.collectAsStateWithLifecycle()
     var showDetails by remember { mutableStateOf(false) }
     val codec = formatVideoCodecLabel(media.streamCodec.ifBlank { displayConfig?.codec }, media.codecName)
     val decoderActive = media.codecName.isNotBlank() || media.decodedFrames > 0L || media.renderedFrames > 0L
@@ -1577,6 +1584,22 @@ private fun LiveMiniHudBadge(
                     if (resolution != compactResolution) Text(resolution)
                     negotiated?.localIp?.let { Text(stringResource(R.string.session_local_ip, it)) }
                     negotiated?.remoteIp?.let { Text(stringResource(R.string.session_peer_ip, it)) }
+                    networkDiagnostics?.let { diag ->
+                        val selfNat = NetworkDiagnosticsFormatter.natSummary(diag.selfNatType, diag.selfNatPortDelta, diag.selfNatFiltering)
+                        val peerNat = NetworkDiagnosticsFormatter.natSummary(diag.peerNatType, diag.peerNatPortDelta, diag.peerNatFiltering)
+                        val direct = NetworkDiagnosticsFormatter.directSummary(diag)
+                        Text(stringResource(R.string.session_self_nat, selfNat))
+                        Text(stringResource(R.string.session_peer_nat, peerNat))
+                        Text(stringResource(R.string.session_direct_diag, direct.text))
+                        if (direct.detail.isNotBlank() && direct.detail != direct.text) {
+                            Text(
+                                direct.detail,
+                                modifier = Modifier.widthIn(max = 320.dp),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
                     displayConfig?.captureBackend?.let { Text(stringResource(R.string.session_capture_backend, it)) }
                     displayConfig?.encoderHardware?.let { hardware ->
                         Text(stringResource(if (hardware) R.string.session_hw_encode else R.string.session_sw_encode))
