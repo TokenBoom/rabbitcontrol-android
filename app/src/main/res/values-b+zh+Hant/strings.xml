@@ -127,6 +127,7 @@
     <string name="session_err_connect_failed">連線建立失敗</string>
     <string name="session_reconnecting_desktop_switch">遠端正在切換桌面，自動重新連線中…</string>
     <string name="session_ended_default">工作階段已結束</string>
+    <string name="session_preempted">已被其他裝置接管，目前工作階段已中斷</string>
 
     <!-- Native & Auth Error Localization -->
     <string name="err_native_runtime_not_init">原生執行環境尚未初始化</string>

@@ -85,6 +85,7 @@ sealed interface SessionStatus {
         val reason: String,
         val recoverable: Boolean = false,
         val uiError: RcUiError? = null,
+        val takeoverAvailable: Boolean = false,
     ) : SessionStatus
 }
 
@@ -289,6 +290,12 @@ class SessionManager(
 
     private val loggedWindowEventKinds = HashSet<String>()
 
+    private val cursorShapeDecoder = RemoteCursorShapeDecoder()
+    private var pendingDisconnect: SessionDisconnectInfo? = null
+
+    private val _remoteCursorShape = MutableStateFlow<RemoteCursorShape?>(null)
+    val remoteCursorShape: StateFlow<RemoteCursorShape?> = _remoteCursorShape.asStateFlow()
+
     private val _hostScreenState = MutableStateFlow<HostScreenStateModel?>(null)
     val hostScreenState: StateFlow<HostScreenStateModel?> = _hostScreenState.asStateFlow()
 
@@ -392,6 +399,8 @@ class SessionManager(
             _media.value = MediaDiagnosticsModel()
             _networkDiagnostics.value = null
             _hostScreenState.value = null
+            resetRemoteCursorShape()
+            pendingDisconnect = null
             loggedWindowEventKinds.clear()
             val isDesktopHost = !deviceOs.equals("android", ignoreCase = true)
             _state.value = ActiveSessionState(
@@ -592,6 +601,11 @@ class SessionManager(
         Core.sendSessionCommand(JSONObject().put("type", "set_clipboard_enabled").put("enabled", enabled).toString())
         clipboardBridge.setEnabled(enabled)
         _state.value = _state.value.copy(clipboardEnabled = enabled)
+    }
+
+    private fun resetRemoteCursorShape() {
+        cursorShapeDecoder.clear()
+        _remoteCursorShape.value = null
     }
 
     private fun maybeSyncAutoBitrate(width: Int, height: Int, fps: Int) {
@@ -1120,6 +1134,7 @@ class SessionManager(
         _media.value = MediaDiagnosticsModel()
         _networkDiagnostics.value = null
         _hostScreenState.value = null
+        resetRemoteCursorShape()
         _state.value = _state.value.withClearedSession(status)
     }
 
@@ -1428,6 +1443,7 @@ class SessionManager(
             }
             "mouse_mode_state" -> if (data != null) {
                 val m = data.optString("mode", "smart").trim().lowercase().ifBlank { "smart" }
+                if (m != "smart") resetRemoteCursorShape()
                 _state.value = _state.value.copy(mouseMode = m)
             }
             "terminal_lock_state" -> if (data != null) {
@@ -1492,9 +1508,27 @@ class SessionManager(
                     "RC_DIAG",
                     "sessionUpdate ended reason=$reason recoverable=$recoverable code=${uiErr?.code} rawReason=$rawReason detail=${uiErr?.detail}",
                 )
+                val disconnect = pendingDisconnect
+                pendingDisconnect = null
                 cancelSessionJobs()
-                clearSessionState(SessionStatus.Ended(reason, recoverable, uiErr))
+                clearSessionState(resolveEndedStatus(reason, recoverable, uiErr, disconnect))
                 scheduleNativeDisconnect(lockRemote = false)
+            }
+            "disconnected" -> if (data != null) {
+                val info = SessionDisconnectInfo.parse(data)
+                Log.i(
+                    "RC_DIAG",
+                    "sessionUpdate disconnected preempted=${info.preempted} busyControlled=${info.busyControlled} " +
+                        "autoReconnect=${info.autoReconnectEligible} code=${info.uiError?.code}",
+                )
+                pendingDisconnect = info
+            }
+            "cursor_shape_state" -> if (data != null) {
+                val shape = cursorShapeDecoder.decode(data)
+                val prev = _remoteCursorShape.value
+                if (prev == null || prev.visible != shape.visible || prev.shapeId != shape.shapeId) {
+                    _remoteCursorShape.value = shape
+                }
             }
             "host_screen_state" -> if (data != null) {
                 val screen = HostScreenStateModel.parse(data)

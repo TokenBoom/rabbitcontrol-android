@@ -210,6 +210,12 @@ fun DesktopSessionScreen(
         stageRef?.updateStreamGeometry(w, h, fps)
     }
 
+    // Collected outside composition: smart-mode cursor shape changes must not recompose the session screen.
+    LaunchedEffect(stageRef) {
+        val stage = stageRef ?: return@LaunchedEffect
+        viewModel.remoteCursorShape.collect { shape -> stage.applyRemoteCursorShape(shape) }
+    }
+
     LaunchedEffect(stageRef, overlayTouchRef, bottomTrackpadRef, prefs, state.watchOnly, rightClickModHeld, dragModHeld) {
         stageRef?.setCursorVisibility(!state.watchOnly && prefs.touchMode == TouchInputMode.Trackpad)
         listOfNotNull(overlayTouchRef, bottomTrackpadRef).forEach { layer ->
@@ -1123,15 +1129,29 @@ fun DesktopSessionScreen(
                                     Text(stringResource(R.string.session_verify_reconnect), fontWeight = FontWeight.Medium)
                                 }
                             } else {
+                                val offerTakeover = (st as? SessionStatus.Ended)?.takeoverAvailable == true
+                                if (offerTakeover) {
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    Text(
+                                        stringResource(R.string.detail_takeover_hint),
+                                        color = SessionPalette.muted.copy(alpha = 0.85f),
+                                        fontSize = 12.sp,
+                                    )
+                                }
                                 Spacer(modifier = Modifier.height(14.dp))
                                 Button(
-                                    onClick = { viewModel.retryWithPassword(passwordInput) },
+                                    onClick = {
+                                        if (offerTakeover) viewModel.retryWithTakeover() else viewModel.retryWithPassword(passwordInput)
+                                    },
                                     shape = RoundedCornerShape(RabbitRadius.Md),
                                     elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp, 0.dp, 0.dp, 0.dp),
                                     colors = ButtonDefaults.buttonColors(containerColor = SessionPalette.accent, contentColor = Color.White),
                                     modifier = Modifier.fillMaxWidth().height(48.dp),
                                 ) {
-                                    Text(stringResource(R.string.session_reconnect), fontWeight = FontWeight.Medium)
+                                    Text(
+                                        stringResource(if (offerTakeover) R.string.detail_takeover else R.string.session_reconnect),
+                                        fontWeight = FontWeight.Medium,
+                                    )
                                 }
                             }
                             Spacer(modifier = Modifier.height(6.dp))

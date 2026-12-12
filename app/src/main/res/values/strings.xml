@@ -127,6 +127,7 @@
     <string name="session_err_connect_failed">Failed to establish connection</string>
     <string name="session_reconnecting_desktop_switch">Remote desktop switching, reconnecting…</string>
     <string name="session_ended_default">Session ended</string>
+    <string name="session_preempted">Another device took over control. This session has ended.</string>
 
     <!-- Native & Auth Error Localization -->
     <string name="err_native_runtime_not_init">Native runtime is not initialized yet</string>

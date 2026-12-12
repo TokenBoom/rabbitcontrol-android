@@ -24,6 +24,7 @@ import com.rabbitcontrol.android.core.nativebridge.MediaDiagnosticsModel
 import com.rabbitcontrol.android.core.session.ActiveSessionState
 import com.rabbitcontrol.android.core.session.ClipboardSyncBridge
 import com.rabbitcontrol.android.core.session.NetworkDiagnosticsModel
+import com.rabbitcontrol.android.core.session.RemoteCursorShape
 import com.rabbitcontrol.android.core.session.SessionManager
 import com.rabbitcontrol.android.core.session.isWaitingForFirstFrame
 import com.rabbitcontrol.android.session.Core
@@ -51,6 +52,7 @@ class SessionViewModel(
     val hud: StateFlow<HudSnapshotModel> = sessionManager.hud
     val media: StateFlow<MediaDiagnosticsModel> = sessionManager.media
     val networkDiagnostics: StateFlow<NetworkDiagnosticsModel?> = sessionManager.networkDiagnostics
+    val remoteCursorShape: StateFlow<RemoteCursorShape?> = sessionManager.remoteCursorShape
     val prefs: StateFlow<InteractionPrefs> = prefsStore.state
     val sidebarConfig: StateFlow<SidebarConfig> = layoutStore.sidebarConfig
     val keymapState: StateFlow<KeyMapState> = layoutStore.keymapState
@@ -229,6 +231,20 @@ class SessionViewModel(
                 deviceOs = cur.deviceOs,
                 watchOnly = cur.watchOnly,
                 password = password,
+            )
+        }
+    }
+
+    fun retryWithTakeover() {
+        val cur = sessionState.value
+        if (cur.targetId.isBlank()) return
+        viewModelScope.launch {
+            sessionManager.connect(
+                targetId = cur.targetId,
+                deviceName = cur.deviceName,
+                deviceOs = cur.deviceOs,
+                watchOnly = cur.watchOnly,
+                takeover = true,
             )
         }
     }
