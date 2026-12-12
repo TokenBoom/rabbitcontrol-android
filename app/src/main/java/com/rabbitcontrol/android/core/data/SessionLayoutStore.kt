@@ -37,6 +37,7 @@ enum class QuickActionKind(
     ZoomIn(R.string.qa_zoom_in, "放大画面", R.string.qa_zoom_in_short, "放大", QuickActionCategory.Zoom),
     ZoomOut(R.string.qa_zoom_out, "缩小画面", R.string.qa_zoom_out_short, "缩小", QuickActionCategory.Zoom),
     ResetZoom(R.string.qa_reset_zoom, "重置缩放", R.string.qa_reset_zoom_short, "1:1", QuickActionCategory.Zoom),
+    LocateCursor(R.string.qa_locate_cursor, "定位鼠标", R.string.qa_locate_cursor, "定位鼠标", QuickActionCategory.Zoom),
     ShowDesktop(R.string.qa_show_desktop, "显示桌面", R.string.qa_show_desktop_short, "显示桌面", QuickActionCategory.System),
     AllWindows(R.string.qa_all_windows, "展示所有窗口", R.string.qa_all_windows_short, "所有窗口", QuickActionCategory.System),
     SwitchWindow(R.string.qa_switch_window, "切换窗口", R.string.qa_switch_window_short, "切换窗口", QuickActionCategory.System),
@@ -52,8 +53,8 @@ enum class QuickActionKind(
     LeftClick(R.string.qa_left_click, "鼠标左键", R.string.qa_left_click_short, "左键", QuickActionCategory.Mouse),
     RightClick(R.string.qa_right_click, "鼠标右键", R.string.qa_right_click_short, "右键", QuickActionCategory.Mouse),
     MiddleClick(R.string.qa_middle_click, "鼠标中键", R.string.qa_middle_click_short, "中键", QuickActionCategory.Mouse),
-    HoldRightClick(R.string.qa_hold_right, "按住右键模式", R.string.qa_hold_right_short, "右键模式", QuickActionCategory.Mouse),
-    HoldDrag(R.string.qa_hold_drag, "按住拖动模式", R.string.qa_hold_drag_short, "拖动模式", QuickActionCategory.Mouse),
+    HoldRightClick(R.string.qa_hold_right, "右键模式", R.string.qa_hold_right_short, "右键模式", QuickActionCategory.Mouse),
+    HoldDrag(R.string.qa_hold_drag, "拖动模式", R.string.qa_hold_drag_short, "拖动模式", QuickActionCategory.Mouse),
     DragLock(R.string.qa_drag_lock, "锁定拖动切换", R.string.qa_drag_lock_short, "锁定拖动", QuickActionCategory.Mouse),
     ScrollUp(R.string.qa_scroll_up, "向上滚动", R.string.qa_scroll_up_short, "上滚", QuickActionCategory.Mouse),
     ScrollDown(R.string.qa_scroll_down, "向下滚动", R.string.qa_scroll_down_short, "下滚", QuickActionCategory.Mouse),
@@ -86,7 +87,15 @@ data class SidebarConfig(
     ),
     val showLandscapeSidebars: Boolean = true,
     val gestureGuideSeen: Boolean = false,
-)
+    val autoHideSidebars: Boolean = true,
+) {
+    fun moveSlot(left: Boolean, from: Int, to: Int): SidebarConfig {
+        val slots = if (left) leftSlots else rightSlots
+        if (from !in slots.indices || to !in slots.indices || from == to) return this
+        val reordered = slots.toMutableList().apply { add(to, removeAt(from)) }
+        return if (left) copy(leftSlots = reordered) else copy(rightSlots = reordered)
+    }
+}
 
 enum class VirtualKeyKind {
     Key,
@@ -369,6 +378,18 @@ class SessionLayoutStore(context: Context) {
         saveSidebarConfig(next)
     }
 
+    fun moveSlot(left: Boolean, from: Int, to: Int) {
+        val next = _sidebarConfig.value.moveSlot(left, from, to)
+        _sidebarConfig.value = next
+        saveSidebarConfig(next)
+    }
+
+    fun setAutoHideSidebars(enabled: Boolean) {
+        val next = _sidebarConfig.value.copy(autoHideSidebars = enabled)
+        _sidebarConfig.value = next
+        saveSidebarConfig(next)
+    }
+
     fun setShowLandscapeSidebars(show: Boolean) {
         val next = _sidebarConfig.value.copy(showLandscapeSidebars = show)
         _sidebarConfig.value = next
@@ -480,6 +501,7 @@ class SessionLayoutStore(context: Context) {
                 leftSlots = leftSlots,
                 rightSlots = rightSlots,
                 showLandscapeSidebars = obj.optBoolean("showLandscapeSidebars", true),
+                autoHideSidebars = obj.optBoolean("autoHideSidebars", defaults.autoHideSidebars),
                 gestureGuideSeen = obj.optBoolean("gestureGuideSeen", false),
             )
         }.getOrDefault(SidebarConfig())
@@ -494,6 +516,7 @@ class SessionLayoutStore(context: Context) {
             .put("leftSlots", leftArr)
             .put("rightSlots", rightArr)
             .put("showLandscapeSidebars", cfg.showLandscapeSidebars)
+            .put("autoHideSidebars", cfg.autoHideSidebars)
             .put("gestureGuideSeen", cfg.gestureGuideSeen)
         prefs.edit().putString("sidebar_config_v2", obj.toString()).apply()
     }

@@ -2,10 +2,12 @@ package com.rabbitcontrol.android.core.video
 
 import android.app.Activity
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.Rect
 import android.os.Build
 import android.util.Log
 import android.view.Gravity
@@ -15,6 +17,7 @@ import android.view.SurfaceView
 import android.view.View
 import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
+import com.rabbitcontrol.android.core.session.RemoteCursorShape
 import kotlin.math.roundToInt
 
 /**
@@ -34,8 +37,19 @@ class NativeVideoStageView(
     private val density = resources.displayMetrics.density
     private val cursorHotspotPx = 2f * density
     private val cursorView = HardwareCursorOverlayView(context, density, cursorHotspotPx)
+    private val defaultCursorW = (20f * density).roundToInt().coerceAtLeast(16)
+    private val defaultCursorH = (26f * density).roundToInt().coerceAtLeast(20)
+    private var cursorHotspotX = cursorHotspotPx
+    private var cursorHotspotY = cursorHotspotPx
+    private var remoteCursorHidden = false
+    private var remoteCursorShapeId = 0L
+    private val maxCursorPx = (64f * density).roundToInt()
     private val rippleSizePx = (52f * density).roundToInt().coerceAtLeast(32)
     private val rippleView = TapRippleOverlayView(context, density)
+    private val dragRing = TapRippleOverlayView(context, density).apply {
+        setRippleColor(0xFF34C759.toInt())
+    }
+    private val ringSize = (34f * density).roundToInt()
 
     private var videoWidth = 1920
     private var videoHeight = 1080
@@ -64,9 +78,8 @@ class NativeVideoStageView(
         clipToPadding = true
         addView(surfaceView, LayoutParams(1, 1, Gravity.CENTER))
 
-        val cursorW = (20f * density).roundToInt().coerceAtLeast(16)
-        val cursorH = (26f * density).roundToInt().coerceAtLeast(20)
-        addView(cursorView, LayoutParams(cursorW, cursorH, Gravity.TOP or Gravity.START))
+        addView(dragRing, LayoutParams(ringSize, ringSize, Gravity.TOP or Gravity.START))
+        addView(cursorView, LayoutParams(defaultCursorW, defaultCursorH, Gravity.TOP or Gravity.START))
         addView(rippleView, LayoutParams(rippleSizePx, rippleSizePx, Gravity.TOP or Gravity.START))
 
         surfaceView.holder.addCallback(this)
@@ -121,26 +134,79 @@ class NativeVideoStageView(
     }
 
     fun setCursorVisibility(visible: Boolean) {
-        if (cursorVisible == visible && (cursorView.visibility == View.VISIBLE) == visible) {
+        val shown = visible && !remoteCursorHidden
+        if (cursorVisible == visible && (cursorView.visibility == View.VISIBLE) == shown) {
             return
         }
         cursorVisible = visible
-        cursorView.visibility = if (visible) View.VISIBLE else View.GONE
-        if (visible) {
+        cursorView.visibility = if (shown) View.VISIBLE else View.GONE
+        if (shown) {
             syncCursorTranslation()
         }
     }
 
+    /**
+     * Mirrors the host's smart-mode cursor: hides the local pointer while the remote one is hidden and
+     * swaps the arrow for the remote shape, sized by logical points so it matches the default arrow.
+     */
+    fun applyRemoteCursorShape(shape: RemoteCursorShape?) {
+        remoteCursorHidden = shape?.visible == false
+        val custom = shape?.takeIf { it.hasCustomShape }
+        if ((custom?.shapeId ?: 0L) != remoteCursorShapeId) {
+            remoteCursorShapeId = custom?.shapeId ?: 0L
+            val bitmap = custom?.let(::rgbaToBitmap)
+            val lp = cursorView.layoutParams
+            if (bitmap != null && custom != null) {
+                val pxPerDp = density / custom.pixelsPerPoint
+                lp.width = (custom.width * pxPerDp).roundToInt().coerceIn(4, maxCursorPx)
+                lp.height = (custom.height * pxPerDp).roundToInt().coerceIn(4, maxCursorPx)
+                cursorHotspotX = custom.hotspotX * lp.width / custom.width.toFloat()
+                cursorHotspotY = custom.hotspotY * lp.height / custom.height.toFloat()
+            } else {
+                lp.width = defaultCursorW
+                lp.height = defaultCursorH
+                cursorHotspotX = cursorHotspotPx
+                cursorHotspotY = cursorHotspotPx
+            }
+            cursorView.layoutParams = lp
+            cursorView.setShapeBitmap(bitmap)
+        }
+        val shown = cursorVisible && !remoteCursorHidden
+        cursorView.visibility = if (shown) View.VISIBLE else View.GONE
+        if (shown) syncCursorTranslation()
+    }
+
+    private fun rgbaToBitmap(shape: RemoteCursorShape): Bitmap? {
+        val rgba = shape.rgba ?: return null
+        val pixels = IntArray(shape.width * shape.height) { i ->
+            val o = i * 4
+            ((rgba[o + 3].toInt() and 0xFF) shl 24) or
+                ((rgba[o].toInt() and 0xFF) shl 16) or
+                ((rgba[o + 1].toInt() and 0xFF) shl 8) or
+                (rgba[o + 2].toInt() and 0xFF)
+        }
+        return runCatching { Bitmap.createBitmap(pixels, shape.width, shape.height, Bitmap.Config.ARGB_8888) }.getOrNull()
+    }
+
+    fun setDragIndicator(dragging: Boolean) {
+        dragRing.visibility = if (dragging) View.VISIBLE else View.GONE
+        if (dragging) syncCursorTranslation()
+    }
+
     private fun syncCursorTranslation() {
-        if (!cursorVisible || width <= 0 || height <= 0 || baseStageWidth <= 1 || baseStageHeight <= 1) {
+        if ((!cursorVisible && dragRing.visibility != View.VISIBLE) || width <= 0 || height <= 0 || baseStageWidth <= 1 || baseStageHeight <= 1) {
             return
         }
         val (vx, vy) = mapNormalizedToViewPoint(cursorNormX, cursorNormY)
-        cursorView.translationX = vx - cursorHotspotPx
-        cursorView.translationY = vy - cursorHotspotPx
+        if (dragRing.visibility == View.VISIBLE) {
+            dragRing.translationX = vx - ringSize / 2f
+            dragRing.translationY = vy - ringSize / 2f
+        }
+        cursorView.translationX = vx - cursorHotspotX
+        cursorView.translationY = vy - cursorHotspotY
     }
 
-    fun triggerTapRipple(normX: Int, normY: Int, color: Int) {
+    fun triggerTapRipple(normX: Int, normY: Int, color: Int, durationMs: Long = 220L) {
         if (width <= 0 || height <= 0 || baseStageWidth <= 1 || baseStageHeight <= 1) return
         val (vx, vy) = mapNormalizedToViewPoint(normX, normY)
         val half = rippleSizePx * 0.5f
@@ -156,10 +222,27 @@ class NativeVideoStageView(
             .scaleX(1f)
             .scaleY(1f)
             .alpha(0f)
-            .setDuration(150L)
+            .setDuration(durationMs)
             .setInterpolator(RIPPLE_INTERPOLATOR)
             .withEndAction { rippleView.visibility = View.GONE }
             .start()
+    }
+
+    fun toggleZoomAt(x: Float, y: Float) {
+        if (zoomScale > 1.02f) {
+            resetZoom()
+            return
+        }
+        // Keep the tapped point under the same spot as the video expands.
+        setZoomAndPan(2f, width / 2f - x, height / 2f - y)
+    }
+
+    fun locateCursor() {
+        if (zoomScale > 1.02f) {
+            val (x, y) = mapNormalizedToViewPoint(cursorNormX, cursorNormY)
+            setZoomAndPan(zoomScale, panX + width / 2f - x, panY + height / 2f - y)
+        }
+        triggerTapRipple(cursorNormX, cursorNormY, 0xFF4C8DFF.toInt(), durationMs = 750L)
     }
 
     fun stepZoomIn(): Float {
@@ -361,7 +444,22 @@ private class HardwareCursorOverlayView(
         setLayerType(LAYER_TYPE_HARDWARE, null)
     }
 
+    private var shapeBitmap: Bitmap? = null
+    private val bitmapPaint = Paint(Paint.FILTER_BITMAP_FLAG)
+    private val bitmapDst = Rect()
+
+    fun setShapeBitmap(bitmap: Bitmap?) {
+        shapeBitmap = bitmap
+        invalidate()
+    }
+
     override fun onDraw(canvas: Canvas) {
+        val bitmap = shapeBitmap
+        if (bitmap != null) {
+            bitmapDst.set(0, 0, width, height)
+            canvas.drawBitmap(bitmap, null, bitmapDst, bitmapPaint)
+            return
+        }
         canvas.drawPath(arrowPath, fillPaint)
         canvas.drawPath(arrowPath, strokePaint)
     }

@@ -36,6 +36,24 @@ class DeviceSessionPresenceTest {
     private val controllingHost = LocalControlSession(targetId = hostId, active = true)
 
     @Test
+    fun offlineDevicesCannotStartRemoteActionsEvenWhenBusy() {
+        val offline = device(busy = true).copy(online = false)
+        assertFalse(offline.canRemoteControl)
+        assertFalse(offline.canWakeOnLan)
+
+        val wakeable = offline.copy(wolCapable = true)
+        assertFalse(wakeable.canRemoteControl)
+        assertTrue(wakeable.canWakeOnLan)
+        assertFalse(wakeable.copy(disabled = true).canWakeOnLan)
+
+        val online = wakeable.copy(online = true)
+        assertTrue(online.canRemoteControl)
+        assertFalse(online.canWakeOnLan)
+        assertFalse(online.copy(disabled = true).canRemoteControl)
+        assertFalse(online.copy(allowRemoteControl = false).canRemoteControl)
+    }
+
+    @Test
     fun parsesActiveControllerIdsKeepingUnknownControllers() {
         val item = JSONObject(
             """

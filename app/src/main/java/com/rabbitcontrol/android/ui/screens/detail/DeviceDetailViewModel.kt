@@ -64,9 +64,7 @@ class DeviceDetailViewModel(
     }
 
     fun startSessionAndNavigate(
-        deviceId: String,
-        deviceName: String,
-        deviceOs: String,
+        device: RemoteDevice,
         watchOnly: Boolean,
         password: String? = null,
         toolsOnly: Boolean = false,
@@ -74,7 +72,9 @@ class DeviceDetailViewModel(
         takeover: Boolean = false,
         onReady: () -> Unit,
     ) {
-        if (_connecting.value) return
+        val deviceId = device.id
+        val current = devices.value.firstOrNull { it.id == deviceId } ?: device
+        if (_connecting.value || !current.canRemoteControl) return
         if (sessionManager.isConnectedTo(deviceId)) {
             if (!terminalListOnly) {
                 sessionManager.terminalListSessionFor(deviceId)?.let(sessionManager::retainTerminalListSession)
@@ -94,8 +94,8 @@ class DeviceDetailViewModel(
         viewModelScope.launch {
             val res = sessionManager.connect(
                 targetId = deviceId,
-                deviceName = deviceName,
-                deviceOs = deviceOs,
+                deviceName = current.name,
+                deviceOs = current.os,
                 watchOnly = watchOnly,
                 password = password,
                 toolsOnly = toolsOnly,
@@ -103,6 +103,11 @@ class DeviceDetailViewModel(
                 takeover = takeover,
             )
             _connecting.value = false
+            val ownedDevice = devices.value.firstOrNull { it.id == deviceId }
+            if (ownedDevice != null && !ownedDevice.canRemoteControl) {
+                if (res.isSuccess && sessionManager.isConnectedTo(deviceId)) sessionManager.disconnect()
+                return@launch
+            }
             res.onSuccess { onReady() }
                 .onFailure { err ->
                     val error = RcUiErrorCodec.fromThrowable(
@@ -115,7 +120,6 @@ class DeviceDetailViewModel(
                         return@onFailure
                     }
 
-                    val ownedDevice = devices.value.firstOrNull { it.id == deviceId }
                     val offerTakeover = canOfferSessionTakeover(error.code, ownedDevice, takeover)
                     val occupied = isOccupancyError(error.code) || ownedDevice?.busy == true
                     val prompt = if (occupied) {
@@ -137,7 +141,7 @@ class DeviceDetailViewModel(
                         onRetry = {
                             val currentDevice = devices.value.firstOrNull { it.id == deviceId }
                             startSessionAndNavigate(
-                                deviceId, deviceName, deviceOs, watchOnly, password, toolsOnly, terminalListOnly,
+                                currentDevice ?: current, watchOnly, password, toolsOnly, terminalListOnly,
                                 takeover = offerTakeover && canOfferSessionTakeover(error.code, currentDevice, takeover),
                                 onReady = onReady,
                             )
@@ -148,11 +152,6 @@ class DeviceDetailViewModel(
     }
 
     fun disconnectToolsSession(deviceId: String) = sessionManager.disconnectToolsSession(deviceId)
-
-    fun upgradeActiveSessionToDesktop(onReady: () -> Unit) {
-        sessionManager.upgradeToDesktop()
-        onReady()
-    }
 
     fun renameDevice(deviceId: String, alias: String, onDone: (Boolean, String?) -> Unit) {
         viewModelScope.launch {
@@ -213,5 +212,5 @@ private fun isOccupancyError(code: String): Boolean =
     code == "signal.target_in_session" || code == "target_in_session"
 
 internal fun canOfferSessionTakeover(code: String, ownedDevice: RemoteDevice?, alreadyRequested: Boolean): Boolean =
-    !alreadyRequested && ownedDevice != null && ownedDevice.allowRemoteControl && !ownedDevice.disabled &&
+    !alreadyRequested && ownedDevice?.canRemoteControl == true &&
         (isOccupancyError(code) || (code == RcErrorCodes.SIGNAL_PEER_BUSY && ownedDevice.busy))

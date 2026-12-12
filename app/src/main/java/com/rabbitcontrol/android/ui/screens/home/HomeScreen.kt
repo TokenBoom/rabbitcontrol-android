@@ -128,7 +128,6 @@ import com.rabbitcontrol.android.core.i18n.AppLocaleManager
 import com.rabbitcontrol.android.core.i18n.AppStrings
 import com.rabbitcontrol.android.core.nativebridge.RemoteDevice
 import com.rabbitcontrol.android.core.nativebridge.UpnpState
-import com.rabbitcontrol.android.core.session.ActiveSessionState
 import com.rabbitcontrol.android.core.session.SessionStatus
 import com.rabbitcontrol.android.core.update.AppUpdateManager
 import com.rabbitcontrol.android.core.update.AppUpdateUiState
@@ -187,7 +186,6 @@ fun HomeScreen(
     val palette = LocalRabbitPalette.current
     val selectedTab by viewModel.selectedTab.collectAsStateWithLifecycle()
     val profile by viewModel.profile.collectAsStateWithLifecycle()
-    val activeSession by viewModel.activeSession.collectAsStateWithLifecycle()
     val kickedNotice by viewModel.kickedNotice.collectAsStateWithLifecycle()
     val hostState by viewModel.hostState.collectAsStateWithLifecycle()
 
@@ -301,7 +299,7 @@ fun HomeScreen(
                         .fillMaxSize()
                         .padding(innerPadding),
                 ) {
-                    ActiveSessionBanner(activeSession, onClick = onReturnToDesktop)
+                    ActiveSessionBanner(viewModel, onClick = onReturnToDesktop)
 
                     when (selectedTab) {
                         HomeTab.Devices -> DevicesTab(
@@ -395,7 +393,7 @@ fun HomeScreen(
                         .weight(1f)
                         .fillMaxHeight(),
                 ) {
-                    ActiveSessionBanner(activeSession, onClick = onReturnToDesktop)
+                    ActiveSessionBanner(viewModel, onClick = onReturnToDesktop)
 
                     when (selectedTab) {
                         HomeTab.Devices -> DevicesTab(
@@ -428,8 +426,12 @@ fun HomeScreen(
 }
 
 @Composable
-private fun ActiveSessionBanner(session: ActiveSessionState, onClick: () -> Unit) {
+private fun ActiveSessionBanner(viewModel: HomeViewModel, onClick: () -> Unit) {
+    val session by viewModel.activeSession.collectAsStateWithLifecycle()
     if (session.status !is SessionStatus.Streaming && session.status !is SessionStatus.Connecting) return
+    val devices by viewModel.devices.collectAsStateWithLifecycle()
+    // Assistance targets entered by code may be absent from the account's device list.
+    if (devices.any { it.id == session.targetId && !it.canRemoteControl }) return
     val toolsSession = session.toolsOnly || session.mediaPaused
     val deviceName = session.deviceName.ifBlank { session.targetId }
     val subtitle = stringResource(
@@ -446,7 +448,9 @@ private fun ActiveSessionBanner(session: ActiveSessionState, onClick: () -> Unit
             .fillMaxWidth()
             .padding(horizontal = RabbitSpacing.Lg, vertical = RabbitSpacing.Sm)
             .clip(RoundedCornerShape(RabbitRadius.Md))
-            .clickable(onClick = onClick),
+            .clickable {
+                if (viewModel.devices.value.none { it.id == session.targetId && !it.canRemoteControl }) onClick()
+            },
         shape = RoundedCornerShape(RabbitRadius.Md),
         color = palette.primary,
         tonalElevation = 0.dp,
@@ -511,11 +515,8 @@ private fun DevicesTab(
 
     val controllableDevices = remember(devices) { devices.filter { it.allowRemoteControl } }
     val nonControllableDevices = remember(devices) { devices.filterNot { it.allowRemoteControl } }
-    val online = remember(controllableDevices) {
-        controllableDevices.filter { (it.online || it.busy) && !it.disabled }
-    }
-    val offline = remember(controllableDevices) {
-        controllableDevices.filterNot { (it.online || it.busy) && !it.disabled }
+    val (online, offline) = remember(controllableDevices) {
+        controllableDevices.partition { it.canRemoteControl }
     }
     val activeDetailDevice = remember(widthClass, profile, controllableDevices, online, selectedDeviceId) {
         if (widthClass != RabbitWidthClass.Expanded || profile == null || profile?.needsPassword == true) {
@@ -1128,13 +1129,13 @@ private fun DeviceCard(
     val palette = LocalRabbitPalette.current
     var menuExpanded by remember { mutableStateOf(false) }
     val controllable = device.allowRemoteControl
-    val online = controllable && (device.online || device.busy) && !device.disabled
+    val online = device.canRemoteControl
     val (statusLabel, dotColor) = when {
         !controllable -> stringResource(R.string.home_remote_control_off) to Color(0xFF9E9E9E)
         device.disabled -> stringResource(R.string.home_status_disabled) to Color(0xFF9E9E9E)
+        !device.online -> stringResource(R.string.home_status_offline) to Color(0xFF9E9E9E)
         device.busy -> stringResource(R.string.home_status_busy) to Color(0xFF60A5FA)
-        device.online -> stringResource(R.string.home_status_online) to Color(0xFF34D399)
-        else -> stringResource(R.string.home_status_offline) to Color(0xFF9E9E9E)
+        else -> stringResource(R.string.home_status_online) to Color(0xFF34D399)
     }
     RabbitCard(
         onClick = onClick,
@@ -1312,7 +1313,7 @@ private fun DeviceCard(
                                 maxLines = 1,
                                 style = CompactCenteredTextStyle,
                             )
-                            if (!device.disabled && device.wolCapable) {
+                            if (device.canWakeOnLan) {
                                 Row(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(6.dp))

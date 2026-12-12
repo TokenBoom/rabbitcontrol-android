@@ -127,6 +127,7 @@
     <string name="session_err_connect_failed">Failed to establish connection</string>
     <string name="session_reconnecting_desktop_switch">Remote desktop switching, reconnecting…</string>
     <string name="session_ended_default">Session ended</string>
+    <string name="session_preempted">Another device took over control. This session has ended.</string>
 
     <!-- Native & Auth Error Localization -->
     <string name="err_native_runtime_not_init">Native runtime is not initialized yet</string>
@@ -641,10 +642,16 @@
     <string name="qa_right_click_short">Right</string>
     <string name="qa_middle_click">Middle Click</string>
     <string name="qa_middle_click_short">Middle</string>
-    <string name="qa_hold_right">Hold Right-Click</string>
-    <string name="qa_hold_right_short">Right Hold</string>
-    <string name="qa_hold_drag">Hold Drag Mode</string>
-    <string name="qa_hold_drag_short">Drag Hold</string>
+    <string name="qa_locate_cursor">Locate pointer</string>
+    <string name="session_right_locked">Right locked</string>
+    <string name="session_drag_locked">Drag locked</string>
+    <string name="session_banner_right_locked">Right-click · Tap mode to exit</string>
+    <string name="session_banner_drag_locked">Drag · Tap mode to exit</string>
+    <string name="cp_auto_hide_sidebars">Hide sidebars after 6s · Swipe in from either edge</string>
+    <string name="qa_hold_right">Right-click mode</string>
+    <string name="qa_hold_right_short">Right mode</string>
+    <string name="qa_hold_drag">Drag mode</string>
+    <string name="qa_hold_drag_short">Drag mode</string>
     <string name="qa_drag_lock">Drag Lock Toggle</string>
     <string name="qa_drag_lock_short">Drag Lock</string>
     <string name="qa_scroll_up">Scroll Up</string>
@@ -675,8 +682,8 @@
     <string name="session_banner_drag_hold">Drag Mode · 1-finger drag</string>
     <string name="session_drag_active">Dragging</string>
     <string name="session_drag">Drag</string>
-    <string name="session_right_active">Right Hold</string>
-    <string name="session_right_hold">Right Hold</string>
+    <string name="session_right_active">Right mode</string>
+    <string name="session_right_hold">Right mode</string>
     <string name="session_cd_fullscreen">Portrait Fullscreen</string>
     <string name="session_cd_keyboard">Keyboard</string>
     <string name="session_cd_control_center">Control Center</string>
@@ -773,7 +780,7 @@
 
     <string name="sidebar_left_group">Left Quick Grip</string>
     <string name="sidebar_right_group">Right Custom Buttons</string>
-    <string name="sidebar_long_press_tip">Long-press a sidebar button to customize</string>
+    <string name="sidebar_long_press_tip">Move the selected slot</string>
     <string name="sidebar_slot_label">Slot %1$d · %2$s</string>
 
     <string name="kbd_soft">Soft Keys</string>
@@ -808,29 +815,29 @@
     <string name="guide_drag_title">Press &amp; Drag</string>
     <string name="guide_drag_sub_portrait">Double-tap &amp; hold / long-press drag / 3-finger drag to move windows</string>
     <string name="guide_drag_sub_landscape">Double-tap &amp; hold / 3-finger drag\nor hold the left Drag grip</string>
-    <string name="guide_zoom_title">Pinch to Zoom</string>
-    <string name="guide_zoom_sub_portrait">Pinch with 2 fingers to zoom freely, drag with 1 finger to pan</string>
-    <string name="guide_zoom_sub_landscape">Pinch with 2 fingers to zoom\n1-finger pan when zoomed</string>
+    <string name="guide_zoom_title">Zoom the desktop</string>
+    <string name="guide_zoom_sub_portrait">Pinch to zoom or double-tap with two fingers to switch between 1× and 2×</string>
+    <string name="guide_zoom_sub_landscape">Pinch to zoom\nTwo-finger double-tap for 2× / 1×</string>
     <string name="guide_scroll_title">2-Finger Scroll &amp; Right-Click</string>
     <string name="guide_scroll_title_short">2-Finger Scroll</string>
     <string name="guide_scroll_sub_portrait">Swipe with 2 fingers to scroll; 2-finger tap triggers right-click</string>
     <string name="guide_scroll_sub_landscape">Swipe with 2 fingers to scroll\n2-finger tap for right-click</string>
     <string name="guide_title_portrait_bar">Portrait Control Bar</string>
-    <string name="guide_p_right_sub">While left thumb holds \"Right Hold\", tapping with right finger sends right-click</string>
+    <string name="guide_p_right_sub">Tap Right mode to lock or unlock. Hold it while tapping the desktop for a single right-click.</string>
     <string name="guide_p_split_title">Split Trackpad / Fullscreen</string>
     <string name="guide_p_split_sub">Portrait hosts default to fullscreen; tap \"Trackpad\" anytime for split one-hand control</string>
     <string name="guide_p_orient_title">Flexible Orientation</string>
     <string name="guide_p_orient_sub">Supports auto-rotation, or tap Landscape / orientation lock from the bar</string>
     <string name="guide_l_right_title">Right-Click Grip</string>
-    <string name="guide_l_right_desc">Hold with left hand, tap screen with right hand to right-click</string>
+    <string name="guide_l_right_desc">Tap to lock, then tap the desktop. Tap the mode again to exit, or hold for temporary use.</string>
     <string name="guide_l_drag_title">Drag Grip</string>
-    <string name="guide_l_drag_desc">Hold with left hand, slide with right finger to select or drag windows</string>
+    <string name="guide_l_drag_desc">Tap to lock or unlock. Hold and slide with another finger to drag once.</string>
     <string name="guide_l_slot_title">Custom Shortcut Slot</string>
-    <string name="guide_l_slot_desc">Defaults to Zoom In; long-press any left slot to customize</string>
+    <string name="guide_l_slot_desc">Use Controls → Keymap to rearrange both bars. Swipe in from either edge to reveal them.</string>
     <string name="guide_title_cp_portrait">Control Center &amp; Settings</string>
     <string name="guide_cp_portrait_desc">Tap \"Actions\" in the bottom-right to open Control Center\nSwitch layout, orientation lock, quality, and keymap anytime</string>
     <string name="guide_title_cp_landscape">Control Center &amp; Right Shortcuts</string>
-    <string name="guide_cp_landscape_desc">Tap \"Actions\" for video quality, keymap, or direct touch mode\nAll 3 lower shortcut buttons can be customized by long-press</string>
+    <string name="guide_cp_landscape_desc">Use Controls to adjust quality, key mapping and touch mode.\nChoose Keymap to edit either sidebar.</string>
 
     <!-- Local Preview & Decoder -->
     <string name="preview_action_scroll">Scroll %1$d</string>

@@ -66,7 +66,14 @@ data class RemoteDevice(
     val allowRemoteControl: Boolean = true,
     val wolCapable: Boolean = false,
     val activeControllerIds: List<String> = emptyList(),
-)
+) {
+    // A session can still be marked busy after the host goes offline.
+    val canRemoteControl: Boolean
+        get() = online && !disabled && allowRemoteControl
+
+    val canWakeOnLan: Boolean
+        get() = !online && !disabled && wolCapable
+}
 
 @Immutable
 data class ToolPermissionsModel(

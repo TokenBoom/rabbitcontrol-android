@@ -1,7 +1,7 @@
 package com.rabbitcontrol.android.ui.session
 
 import android.content.res.Configuration
-import android.view.HapticFeedbackConstants
+import android.view.MotionEvent
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
@@ -21,7 +21,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -93,12 +92,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layoutId
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -111,6 +111,8 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.rabbitcontrol.android.error.RcErrorCodes
 import com.rabbitcontrol.android.R
@@ -196,8 +198,9 @@ fun DesktopSessionScreen(
     var imeBridgeRef by remember { mutableStateOf<ImeInputBridge?>(null) }
     var zoomScale by remember { mutableFloatStateOf(1f) }
 
-    var rightClickModHeld by remember { mutableStateOf(false) }
-    var dragModHeld by remember { mutableStateOf(false) }
+    val modes = remember(isPortrait, state.watchOnly, state.targetId, sidebarConfig, usePortraitTrackpad) { MouseModeState() }
+    val rightClickModHeld = modes.active == QuickActionKind.HoldRightClick
+    val dragModHeld = modes.active == QuickActionKind.HoldDrag
 
     // Sync stream geometry & user touch prefs directly to native views without Compose recomposition
     LaunchedEffect(stageRef, state.negotiated, state.displayConfig) {
@@ -205,6 +208,12 @@ fun DesktopSessionScreen(
         val h = state.displayConfig?.height ?: state.negotiated?.height ?: 1080
         val fps = state.displayConfig?.fps ?: state.negotiated?.fps ?: 120
         stageRef?.updateStreamGeometry(w, h, fps)
+    }
+
+    // Collected outside composition: smart-mode cursor shape changes must not recompose the session screen.
+    LaunchedEffect(stageRef) {
+        val stage = stageRef ?: return@LaunchedEffect
+        viewModel.remoteCursorShape.collect { shape -> stage.applyRemoteCursorShape(shape) }
     }
 
     LaunchedEffect(stageRef, overlayTouchRef, bottomTrackpadRef, prefs, state.watchOnly, rightClickModHeld, dragModHeld) {
@@ -221,9 +230,8 @@ fun DesktopSessionScreen(
     }
 
     LaunchedEffect(isPortrait) {
+        stageRef?.resetZoom()
         zoomScale = 1f
-        rightClickModHeld = false
-        dragModHeld = false
     }
     LaunchedEffect(isPortrait, virtualKbdDockedTop, keyboardMode) {
         virtualKbdOffsetX = 0f
@@ -261,6 +269,20 @@ fun DesktopSessionScreen(
 
     var passwordInput by remember { mutableStateOf("") }
     var dragLocked by remember { mutableStateOf(false) }
+    fun releaseMouse() {
+        modes.clear()
+        overlayTouchRef?.cancelGesture()
+        bottomTrackpadRef?.cancelGesture()
+        if (dragLocked) {
+            dragLocked = false
+            stageRef?.setDragIndicator(false)
+            Core.sendMouseButton(0, false)
+        }
+    }
+    LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { releaseMouse() }
+    LaunchedEffect(isPortrait, state.watchOnly, state.status is SessionStatus.Streaming, sidebarConfig, usePortraitTrackpad) {
+        releaseMouse()
+    }
     var disconnectConfirm by remember { mutableStateOf(false) }
     val leaveSession = {
         viewModel.disconnect(false)
@@ -272,6 +294,7 @@ fun DesktopSessionScreen(
     ) {
         when {
             drawerOpen -> viewModel.setDrawerOpen(false)
+            modes.active != null || dragLocked -> releaseMouse()
             showFirstFrameOverlay -> leaveSession()
             state.status is SessionStatus.Streaming -> disconnectConfirm = true
             else -> leaveSession()
@@ -288,6 +311,7 @@ fun DesktopSessionScreen(
             (isPortrait || sidebarConfig.showLandscapeSidebars))
 
     fun openControlPanel(tab: ControlPanelTab = ControlPanelTab.Controls) {
+        releaseMouse()
         initialControlTab = tab
         viewModel.setDrawerOpen(true)
     }
@@ -311,16 +335,21 @@ fun DesktopSessionScreen(
                 stageRef?.resetZoom()
                 zoomScale = 1f
             }
-            QuickActionKind.DragLock -> {
+            QuickActionKind.LocateCursor -> {
+                viewModel.setDrawerOpen(false)
+                stageRef?.locateCursor()
+            }
+            QuickActionKind.DragLock -> if (!state.watchOnly) {
+                modes.clear()
                 dragLocked = !dragLocked
                 Core.sendMouseButton(0, dragLocked)
+                stageRef?.setDragIndicator(dragLocked)
             }
             QuickActionKind.ToggleKeyboard -> toggleKeyboardAndIme()
-            QuickActionKind.HoldRightClick -> viewModel.executeShortcutKey(QuickActionKind.RightClick)
-            QuickActionKind.HoldDrag -> {
-                dragLocked = !dragLocked
-                Core.sendMouseButton(0, dragLocked)
+            QuickActionKind.HoldRightClick, QuickActionKind.HoldDrag -> {
+                if (!state.watchOnly && !dragLocked) modes.toggle(kind)
             }
+            QuickActionKind.RightClick -> if (!state.watchOnly) overlayTouchRef?.clickRight()
             QuickActionKind.ToggleOrientation -> {
                 val next = if (isPortrait) {
                     OrientationPreference.LandscapeFirst
@@ -350,8 +379,20 @@ fun DesktopSessionScreen(
             modifier = Modifier.size(1.dp),
         )
 
-        val isLandscapeSidebars = !isPortrait && sidebarConfig.showLandscapeSidebars
-        val isLandscapeFullscreen = !isPortrait && !sidebarConfig.showLandscapeSidebars
+        var barsHidden by remember(isPortrait, sidebarConfig, state.targetId) { mutableStateOf(false) }
+        val isLandscapeSidebars = !isPortrait && sidebarConfig.showLandscapeSidebars && !barsHidden
+        val isLandscapeFullscreen = !isPortrait && !isLandscapeSidebars
+        var touching by remember { mutableStateOf(false) }
+        val canHide = isLandscapeSidebars && sidebarConfig.autoHideSidebars &&
+            state.status is SessionStatus.Streaming && state.firstFrameSeen &&
+            !touching && !drawerOpen && !keyboardBarVisible && !dragLocked && modes.active == null &&
+            !keymapEditing && editingSlotTarget == null && !disconnectConfirm && !showGestureGuide
+        LaunchedEffect(canHide) {
+            if (canHide) {
+                delay(6000L)
+                barsHidden = true
+            }
+        }
         val density = LocalDensity.current
         val portraitTopInsetPx = WindowInsets.displayCutout.union(WindowInsets.statusBars).getTop(density)
         val portraitBottomInsetPx = WindowInsets.navigationBars.getBottom(density)
@@ -361,7 +402,20 @@ fun DesktopSessionScreen(
         Layout(
             modifier = Modifier
                 .fillMaxSize()
-                .background(SessionPalette.canvas),
+                .background(SessionPalette.canvas)
+                .pointerInput(isLandscapeSidebars) {
+                    if (!isLandscapeSidebars) return@pointerInput
+                    try {
+                        awaitPointerEventScope {
+                            while (true) {
+                                val event = awaitPointerEvent(PointerEventPass.Initial)
+                                touching = event.changes.any { it.pressed }
+                            }
+                        }
+                    } finally {
+                        touching = false
+                    }
+                },
             content = {
                 Box(modifier = Modifier.layoutId("stage")) {
                     VideoAndCursorAndroidView(
@@ -378,6 +432,12 @@ fun DesktopSessionScreen(
                         },
                     )
 
+                    if (!state.watchOnly && (rightClickModHeld || dragModHeld)) {
+                        overlayTouchRef?.let { layer ->
+                            HeldModifierTouchOverlay(layer, rightClickModHeld, modes)
+                        }
+                    }
+
                     SessionKeyMappingOverlay(
                         keymapState = keymapState,
                         editing = keymapEditing,
@@ -392,55 +452,52 @@ fun DesktopSessionScreen(
                         onDoneEditing = { viewModel.setKeymapEditing(false) },
                     )
 
-                    val badgeInsets = if (isLandscapeFullscreen) Modifier.systemBarsPadding() else Modifier
-                    val badgePad = if (isLandscapeFullscreen) 14.dp else 10.dp
-                    val zoomTopPad = if (state.watchOnly) {
-                        if (isLandscapeFullscreen) 48.dp else 42.dp
-                    } else {
-                        badgePad
-                    }
-
-                    if (state.watchOnly) {
-                        WatchModeBadge(
-                            modifier = Modifier
-                                .align(Alignment.TopStart)
-                                .then(badgeInsets)
-                                .padding(badgePad),
-                        )
-                    }
-                    if (zoomScale > 1.02f) {
-                        ZoomBadge(
-                            zoomScale = zoomScale,
-                            onReset = { handleQuickAction(QuickActionKind.ResetZoom) },
-                            modifier = Modifier
-                                .align(Alignment.TopStart)
-                                .then(badgeInsets)
-                                .padding(start = badgePad, top = zoomTopPad),
-                        )
-                    }
-                    if (!isLandscapeFullscreen && (rightClickModHeld || dragModHeld)) {
-                        ModifierModeBadge(
-                            text = stringResource(
-                                if (rightClickModHeld) R.string.session_banner_right_hold else R.string.session_banner_drag_hold,
-                            ),
-                            accentColor = if (rightClickModHeld) Color(0xFF4C8DFF) else Color(0xFF34C759),
-                            modifier = Modifier.align(Alignment.TopCenter).padding(top = 10.dp),
-                        )
-                    }
-                    if (prefs.showHud && state.negotiated != null) {
-                        LiveMiniHudBadge(
-                            hudFlow = viewModel.hud,
-                            mediaFlow = viewModel.media,
-                            networkDiagnosticsFlow = viewModel.networkDiagnostics,
-                            displayConfig = state.displayConfig,
-                            negotiated = state.negotiated,
-                            preferHardware = prefs.preferHardwareDecode,
-                            onClick = { openControlPanel(ControlPanelTab.Display) },
-                            modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .then(badgeInsets)
-                                .padding(badgePad),
-                        )
+                    val showModifier = !state.watchOnly && !isLandscapeFullscreen && (rightClickModHeld || dragModHeld)
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .fillMaxWidth()
+                            .then(if (isLandscapeFullscreen) Modifier.systemBarsPadding() else Modifier)
+                            .padding(if (isLandscapeFullscreen) 14.dp else 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            if (state.watchOnly) {
+                                WatchModeBadge()
+                            } else if (showModifier) {
+                                ModifierModeBadge(
+                                    text = stringResource(
+                                        when {
+                                            modes.locked == modes.active && rightClickModHeld -> R.string.session_banner_right_locked
+                                            modes.locked == modes.active -> R.string.session_banner_drag_locked
+                                            rightClickModHeld -> R.string.session_banner_right_hold
+                                            else -> R.string.session_banner_drag_hold
+                                        },
+                                    ),
+                                    accentColor = if (rightClickModHeld) Color(0xFF4C8DFF) else Color(0xFF34C759),
+                                )
+                            }
+                            if (zoomScale > 1.02f) {
+                                ZoomBadge(
+                                    zoomScale = zoomScale,
+                                    onReset = { handleQuickAction(QuickActionKind.ResetZoom) },
+                                )
+                            }
+                        }
+                        if (prefs.showHud && state.negotiated != null) {
+                            BoxWithConstraints(Modifier.padding(start = 6.dp)) {
+                                LiveMiniHudBadge(
+                                    hudFlow = viewModel.hud,
+                                    mediaFlow = viewModel.media,
+                                    networkDiagnosticsFlow = viewModel.networkDiagnostics,
+                                    displayConfig = state.displayConfig,
+                                    negotiated = state.negotiated,
+                                    preferHardware = prefs.preferHardwareDecode,
+                                    compact = maxWidth < 194.dp,
+                                    onClick = { openControlPanel(ControlPanelTab.Display) },
+                                )
+                            }
+                        }
                     }
                 }
 
@@ -466,9 +523,9 @@ fun DesktopSessionScreen(
                                     label = stringResource(R.string.preview_btn_left),
                                     active = false,
                                     onClick = {
+                                        if (state.watchOnly) return@CompactStripButton
                                         if (dragLocked) {
-                                            dragLocked = false
-                                            Core.sendMouseButton(0, false)
+                                            releaseMouse()
                                         } else {
                                             Core.sendMouseButton(0, true)
                                             Core.sendMouseButton(0, false)
@@ -486,8 +543,7 @@ fun DesktopSessionScreen(
                                     label = stringResource(R.string.preview_btn_right),
                                     active = false,
                                     onClick = {
-                                        Core.sendMouseButton(1, true)
-                                        Core.sendMouseButton(1, false)
+                                        handleQuickAction(QuickActionKind.RightClick)
                                     },
                                     modifier = Modifier.weight(0.9f),
                                 )
@@ -567,12 +623,10 @@ fun DesktopSessionScreen(
                                     .background(SessionPalette.chrome),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                PortraitHoldModifierButton(
-                                    icon = Icons.Rounded.Mouse,
-                                    label = stringResource(if (rightClickModHeld) R.string.session_right_active else R.string.session_right_hold),
-                                    held = rightClickModHeld,
-                                    activeTint = Color(0xFF4C8DFF),
-                                    onHoldChanged = { rightClickModHeld = it },
+                                MouseModeButton(
+                                    mode = QuickActionKind.HoldRightClick,
+                                    modes = modes,
+                                    enabled = !state.watchOnly && !dragLocked,
                                     modifier = Modifier.weight(1f).fillMaxHeight(),
                                 )
                                 PortraitBarButton(
@@ -608,51 +662,28 @@ fun DesktopSessionScreen(
                         }
                     }
                 } else if (isLandscapeSidebars) {
-                    Box(modifier = Modifier.layoutId("left_sidebar")) {
-                        LandscapeLeftSidebar(
-                            slots = sidebarConfig.leftSlots,
-                            zoomScale = zoomScale,
-                            rightClickHeld = rightClickModHeld,
-                            dragModHeld = dragModHeld,
-                            dragLocked = dragLocked,
-                            audioMuted = state.audioMuted,
-                            showHud = prefs.showHud,
-                            keymapEnabled = keymapState.enabled,
-                            onHoldRightClick = { rightClickModHeld = it },
-                            onHoldDrag = { dragModHeld = it },
-                            onSlotClick = { idx, action ->
-                                if (action == QuickActionKind.Empty) {
-                                    editingSlotTarget = EditingSlotTarget(SidebarSide.Left, idx)
-                                } else {
-                                    handleQuickAction(action)
-                                }
-                            },
-                            onSlotLongClick = { idx ->
-                                editingSlotTarget = EditingSlotTarget(SidebarSide.Left, idx)
-                            },
-                        )
-                    }
-                    Box(modifier = Modifier.layoutId("right_sidebar")) {
-                        LandscapeRightSidebar(
-                            slots = sidebarConfig.rightSlots,
-                            zoomScale = zoomScale,
-                            dragLocked = dragLocked,
-                            audioMuted = state.audioMuted,
-                            showHud = prefs.showHud,
-                            keymapEnabled = keymapState.enabled,
-                            keyboardVisible = keyboardBarVisible,
-                            onOpenControls = { openControlPanel(ControlPanelTab.Controls) },
-                            onSlotClick = { idx, action ->
-                                if (action == QuickActionKind.Empty) {
-                                    editingSlotTarget = EditingSlotTarget(SidebarSide.Right, idx)
-                                } else {
-                                    handleQuickAction(action)
-                                }
-                            },
-                            onSlotLongClick = { idx ->
-                                editingSlotTarget = EditingSlotTarget(SidebarSide.Right, idx)
-                            },
-                        )
+                    SidebarSide.entries.forEach { side ->
+                        val left = side == SidebarSide.Left
+                        Box(modifier = Modifier.layoutId(if (left) "left_sidebar" else "right_sidebar")) {
+                            LandscapeSidebar(
+                                side = side,
+                                slots = if (left) sidebarConfig.leftSlots else sidebarConfig.rightSlots,
+                                modes = modes,
+                                zoomScale = zoomScale,
+                                dragLocked = dragLocked,
+                                audioMuted = state.audioMuted,
+                                showHud = prefs.showHud,
+                                keymapEnabled = keymapState.enabled,
+                                keyboardVisible = keyboardBarVisible,
+                                watchOnly = state.watchOnly,
+                                onOpenControls = { openControlPanel() },
+                                onSlotClick = ::handleQuickAction,
+                                onEdit = { idx ->
+                                    releaseMouse()
+                                    editingSlotTarget = EditingSlotTarget(side, idx)
+                                },
+                            )
+                        }
                     }
                 }
             },
@@ -714,7 +745,9 @@ fun DesktopSessionScreen(
             }
         }
 
-        if (isLandscapeFullscreen) {
+        if (barsHidden) {
+            SidebarRevealHandles { barsHidden = false }
+        } else if (isLandscapeFullscreen) {
             EdgeSnappedMicroPill(
                 alpha = pillAlpha,
                 keyboardActive = keyboardBarVisible,
@@ -1096,15 +1129,29 @@ fun DesktopSessionScreen(
                                     Text(stringResource(R.string.session_verify_reconnect), fontWeight = FontWeight.Medium)
                                 }
                             } else {
+                                val offerTakeover = (st as? SessionStatus.Ended)?.takeoverAvailable == true
+                                if (offerTakeover) {
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    Text(
+                                        stringResource(R.string.detail_takeover_hint),
+                                        color = SessionPalette.muted.copy(alpha = 0.85f),
+                                        fontSize = 12.sp,
+                                    )
+                                }
                                 Spacer(modifier = Modifier.height(14.dp))
                                 Button(
-                                    onClick = { viewModel.retryWithPassword(passwordInput) },
+                                    onClick = {
+                                        if (offerTakeover) viewModel.retryWithTakeover() else viewModel.retryWithPassword(passwordInput)
+                                    },
                                     shape = RoundedCornerShape(RabbitRadius.Md),
                                     elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp, 0.dp, 0.dp, 0.dp),
                                     colors = ButtonDefaults.buttonColors(containerColor = SessionPalette.accent, contentColor = Color.White),
                                     modifier = Modifier.fillMaxWidth().height(48.dp),
                                 ) {
-                                    Text(stringResource(R.string.session_reconnect), fontWeight = FontWeight.Medium)
+                                    Text(
+                                        stringResource(if (offerTakeover) R.string.detail_takeover else R.string.session_reconnect),
+                                        fontWeight = FontWeight.Medium,
+                                    )
                                 }
                             }
                             Spacer(modifier = Modifier.height(6.dp))
@@ -1201,6 +1248,7 @@ fun DesktopSessionScreen(
                 side = target.side,
                 initialSlotIndex = target.index,
                 currentSlots = currentSlots,
+                onMove = { from, to -> viewModel.moveSlot(target.side, from, to) },
                 onSelectSlotAction = { slotIdx, action ->
                     if (target.side == SidebarSide.Left) {
                         viewModel.setLeftSlot(slotIdx, action)
@@ -1251,6 +1299,51 @@ fun DesktopSessionScreen(
             }
         }
     }
+    }
+}
+
+// The first finger belongs to a Compose button. AndroidView cannot start its
+// own touch stream from ACTION_POINTER_DOWN, so forward only the desktop finger.
+@Composable
+internal fun HeldModifierTouchOverlay(layer: PrecisionTouchLayer, rightClick: Boolean, modes: MouseModeState) {
+    Spacer(
+        Modifier.fillMaxSize().pointerInput(layer, rightClick, modes) {
+            awaitEachGesture {
+                val down = awaitFirstDown()
+                modes.desktopTouched()
+                down.consume()
+                var finished = false
+                try {
+                    layer.forwardTouch(down, MotionEvent.ACTION_DOWN, down.uptimeMillis)
+                    while (true) {
+                        val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                        if (change.isConsumed) break
+                        change.consume()
+                        if (!change.pressed) {
+                            layer.forwardTouch(change, MotionEvent.ACTION_UP, down.uptimeMillis)
+                            finished = true
+                            break
+                        }
+                        if (change.position != change.previousPosition) {
+                            layer.forwardTouch(change, MotionEvent.ACTION_MOVE, down.uptimeMillis)
+                        }
+                    }
+                } finally {
+                    if (!finished) layer.cancelGesture()
+                }
+            }
+        },
+    )
+}
+
+private fun PrecisionTouchLayer.forwardTouch(change: PointerInputChange, action: Int, downTime: Long) {
+    val event = MotionEvent.obtain(
+        downTime, change.uptimeMillis, action, change.position.x, change.position.y, 0,
+    )
+    try {
+        dispatchTouchEvent(event)
+    } finally {
+        event.recycle()
     }
 }
 
@@ -1470,6 +1563,7 @@ private fun ModifierModeBadge(
     Row(
         modifier = modifier
             .clip(RoundedCornerShape(16.dp))
+            .background(SessionPalette.chromeElevated.copy(alpha = 0.9f))
             .background(accentColor.copy(alpha = 0.25f))
             .border(1.dp, accentColor, RoundedCornerShape(16.dp))
             .padding(horizontal = 12.dp, vertical = 5.dp),
@@ -1513,6 +1607,7 @@ private fun LiveMiniHudBadge(
     displayConfig: DisplayConfigModel?,
     negotiated: NegotiatedStreamInfo?,
     preferHardware: Boolean,
+    compact: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -1527,7 +1622,6 @@ private fun LiveMiniHudBadge(
     val codecAndDecode = listOfNotNull(codec, decoder).joinToString(" ")
     val transport = hud.transport.ifBlank { negotiated?.transport.orEmpty() }
     val resolution = hud.effectiveResolutionLabel
-    val compactResolution = resolution.substringBefore(" (")
     val rtt = hud.rttMs?.takeIf { it.isFinite() && it >= 0 }
     val latency = rtt?.let { "${it.roundToInt()}ms" } ?: "-"
     val signalColor = when {
@@ -1537,73 +1631,60 @@ private fun LiveMiniHudBadge(
         else -> SessionPalette.success
     }
     val shape = RoundedCornerShape(14.dp)
-    Row(
-        modifier = modifier
-            .clip(shape)
-            .background(SessionPalette.chromeElevated.copy(alpha = 0.82f))
-            .border(1.dp, SessionPalette.borderSubtle, shape),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
+    Box(modifier = modifier) {
         Row(
             modifier = Modifier
-                .weight(1f, fill = false)
-                .clickable(onClick = onClick)
-                .padding(start = 10.dp, top = 5.dp, bottom = 5.dp),
+                .clip(shape)
+                .background(SessionPalette.chromeElevated.copy(alpha = 0.86f))
+                .border(1.dp, SessionPalette.borderSubtle, shape)
+                .clickable(
+                    onClickLabel = stringResource(R.string.session_connection_details),
+                    onClick = { showDetails = true },
+                )
+                .padding(horizontal = 10.dp, vertical = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             HudLine("${hud.fps.roundToInt()} fps")
-            if (compactResolution.isNotBlank()) {
-                HudLine(" · $compactResolution", modifier = Modifier.weight(1f, fill = false))
+            HudLine(" · $latency", color = signalColor)
+            if (!compact && transport.isNotBlank()) {
+                HudLine(" · $transport", modifier = Modifier.weight(1f, fill = false))
             }
-            HudLine(" · $codecAndDecode")
         }
-        Box {
-            Row(
-                modifier = Modifier
-                    .clickable(
-                        onClickLabel = stringResource(R.string.session_connection_details),
-                        onClick = { showDetails = true },
-                    )
-                    .padding(end = 10.dp, top = 5.dp, bottom = 5.dp),
-                verticalAlignment = Alignment.CenterVertically,
+        DropdownMenu(expanded = showDetails, onDismissRequest = { showDetails = false }) {
+            Column(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                HudLine(" · $latency")
-                if (transport.isNotBlank()) {
-                    HudLine(" · $transport", color = signalColor)
-                }
-            }
-            DropdownMenu(expanded = showDetails, onDismissRequest = { showDetails = false }) {
-                Column(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Text(stringResource(R.string.session_connection_details), fontWeight = FontWeight.SemiBold)
-                    Text(transport)
-                    if (resolution != compactResolution) Text(resolution)
-                    negotiated?.localIp?.let { Text(stringResource(R.string.session_local_ip, it)) }
-                    negotiated?.remoteIp?.let { Text(stringResource(R.string.session_peer_ip, it)) }
-                    networkDiagnostics?.let { diag ->
-                        val selfNat = NetworkDiagnosticsFormatter.natSummary(diag.selfNatType, diag.selfNatPortDelta, diag.selfNatFiltering)
-                        val peerNat = NetworkDiagnosticsFormatter.natSummary(diag.peerNatType, diag.peerNatPortDelta, diag.peerNatFiltering)
-                        val direct = NetworkDiagnosticsFormatter.directSummary(diag)
-                        Text(stringResource(R.string.session_self_nat, selfNat))
-                        Text(stringResource(R.string.session_peer_nat, peerNat))
-                        Text(stringResource(R.string.session_direct_diag, direct.text))
-                        if (direct.detail.isNotBlank() && direct.detail != direct.text) {
-                            Text(
-                                direct.detail,
-                                modifier = Modifier.widthIn(max = 320.dp),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
+                Text(stringResource(R.string.session_connection_details), fontWeight = FontWeight.SemiBold)
+                Text("${hud.fps.roundToInt()} fps · $latency · $transport")
+                TextButton(onClick = {
+                    showDetails = false
+                    onClick()
+                }) { Text(stringResource(R.string.cp_tab_display)) }
+                if (resolution.isNotBlank()) Text(resolution)
+                negotiated?.localIp?.let { Text(stringResource(R.string.session_local_ip, it)) }
+                negotiated?.remoteIp?.let { Text(stringResource(R.string.session_peer_ip, it)) }
+                networkDiagnostics?.let { diag ->
+                    val selfNat = NetworkDiagnosticsFormatter.natSummary(diag.selfNatType, diag.selfNatPortDelta, diag.selfNatFiltering)
+                    val peerNat = NetworkDiagnosticsFormatter.natSummary(diag.peerNatType, diag.peerNatPortDelta, diag.peerNatFiltering)
+                    val direct = NetworkDiagnosticsFormatter.directSummary(diag)
+                    Text(stringResource(R.string.session_self_nat, selfNat))
+                    Text(stringResource(R.string.session_peer_nat, peerNat))
+                    Text(stringResource(R.string.session_direct_diag, direct.text))
+                    if (direct.detail.isNotBlank() && direct.detail != direct.text) {
+                        Text(
+                            direct.detail,
+                            modifier = Modifier.widthIn(max = 320.dp),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
-                    displayConfig?.captureBackend?.let { Text(stringResource(R.string.session_capture_backend, it)) }
-                    displayConfig?.encoderHardware?.let { hardware ->
-                        Text(stringResource(if (hardware) R.string.session_hw_encode else R.string.session_sw_encode))
-                    }
-                    if (decoderActive) Text(codecAndDecode) else codec?.let { Text(it) }
                 }
+                displayConfig?.captureBackend?.let { Text(stringResource(R.string.session_capture_backend, it)) }
+                displayConfig?.encoderHardware?.let { hardware ->
+                    Text(stringResource(if (hardware) R.string.session_hw_encode else R.string.session_sw_encode))
+                }
+                Text(codecAndDecode)
             }
         }
     }
@@ -1689,56 +1770,6 @@ private fun PortraitBarButton(
             color = if (active || tintAccent) SessionPalette.accentText else SessionPalette.muted,
             fontSize = 10.sp,
             fontWeight = if (active || tintAccent) FontWeight.Medium else FontWeight.Normal,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-    }
-}
-
-@Composable
-private fun PortraitHoldModifierButton(
-    icon: ImageVector,
-    label: String,
-    held: Boolean,
-    activeTint: Color,
-    onHoldChanged: (Boolean) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val view = LocalView.current
-    val currentHold by rememberUpdatedState(onHoldChanged)
-
-    DisposableEffect(Unit) {
-        onDispose { currentHold(false) }
-    }
-
-    Column(
-        modifier = modifier
-            .background(if (held) activeTint.copy(alpha = 0.28f) else Color.Transparent)
-            .pointerInput(Unit) {
-                awaitEachGesture {
-                    awaitFirstDown(requireUnconsumed = false)
-                    view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                    currentHold(true)
-                    waitForUpOrCancellation()
-                    currentHold(false)
-                }
-            }
-            .padding(horizontal = 4.dp, vertical = 6.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = label,
-            tint = if (held) activeTint else SessionPalette.text.copy(alpha = 0.90f),
-            modifier = Modifier.size(20.dp),
-        )
-        Spacer(modifier = Modifier.height(3.dp))
-        Text(
-            text = label,
-            color = if (held) Color.White else SessionPalette.muted,
-            fontSize = 10.sp,
-            fontWeight = if (held) FontWeight.SemiBold else FontWeight.Normal,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )

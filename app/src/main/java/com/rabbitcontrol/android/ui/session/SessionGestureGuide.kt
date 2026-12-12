@@ -275,7 +275,7 @@ private fun GestureStep2Content(isPortrait: Boolean) {
             Spacer(modifier = Modifier.height(18.dp))
             PortraitGestureGuideCard(
                 icon = Icons.Rounded.Mouse,
-                title = stringResource(R.string.session_right_hold),
+                title = stringResource(R.string.qa_hold_right_short),
                 subtitle = stringResource(R.string.guide_p_right_sub),
             )
             Spacer(modifier = Modifier.height(10.dp))
