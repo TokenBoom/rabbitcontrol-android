@@ -21,9 +21,7 @@ import android.view.inputmethod.InputMethodManager
  */
 class ImeInputBridge(
     context: Context,
-    private val stickyModifiersProvider: () -> Int,
-    private val onConsumeStickyModifiers: () -> Unit,
-    private val onSendKey: (scancode: Int, pressed: Boolean, modifiers: Int) -> Unit,
+    private val dispatchRemoteKeyEvent: (KeyEvent) -> Boolean,
     private val onTapScancode: (scancode: Int) -> Unit,
     private val onSendAsciiText: (String) -> Unit,
     private val onPushSilentIme: (String) -> Unit,
@@ -109,35 +107,6 @@ class ImeInputBridge(
                 return dispatchRemoteKeyEvent(event) || super.sendKeyEvent(event)
             }
         }
-    }
-
-    fun dispatchRemoteKeyEvent(event: KeyEvent): Boolean {
-        val (sc, needsShift) = ScancodeMapper.keyCodeToScancodeAndShift(event.keyCode) ?: return false
-        if (event.action != KeyEvent.ACTION_DOWN && event.action != KeyEvent.ACTION_UP) {
-            return false
-        }
-        val pressed = event.action == KeyEvent.ACTION_DOWN
-        val sticky = stickyModifiersProvider()
-        val metaMods = ScancodeMapper.metaStateToModifierBits(event.metaState)
-        val combinedMods = metaMods or sticky
-        val shiftAlreadyHeld = (combinedMods and (ScancodeMapper.MOD_LEFT_SHIFT or ScancodeMapper.MOD_RIGHT_SHIFT)) != 0
-        val effectiveMods = if (needsShift) combinedMods or ScancodeMapper.MOD_LEFT_SHIFT else combinedMods
-
-        if (pressed) {
-            if (needsShift && !shiftAlreadyHeld) {
-                onSendKey(ScancodeMapper.SC_LEFT_SHIFT, true, effectiveMods)
-            }
-            onSendKey(sc, true, effectiveMods)
-        } else {
-            onSendKey(sc, false, effectiveMods)
-            if (needsShift && !shiftAlreadyHeld) {
-                onSendKey(ScancodeMapper.SC_LEFT_SHIFT, false, combinedMods)
-            }
-            if (!ScancodeMapper.isModifierScancode(sc)) {
-                onConsumeStickyModifiers()
-            }
-        }
-        return true
     }
 
     private fun handleCommittedText(text: String) {

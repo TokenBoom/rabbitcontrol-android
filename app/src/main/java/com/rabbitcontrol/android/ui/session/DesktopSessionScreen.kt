@@ -340,9 +340,7 @@ fun DesktopSessionScreen(
             factory = { ctx ->
                 ImeInputBridge(
                     context = ctx,
-                    stickyModifiersProvider = { viewModel.stickyModifiers.value },
-                    onConsumeStickyModifiers = viewModel::consumeStickyModifiers,
-                    onSendKey = { sc, pressed, mods -> Core.sendKey(sc, pressed, mods) },
+                    dispatchRemoteKeyEvent = viewModel::dispatchRemoteKeyEvent,
                     onTapScancode = { sc -> viewModel.tapKey(sc) },
                     onSendAsciiText = { txt -> viewModel.sendAsciiText(txt) },
                     onPushSilentIme = { txt -> Core.pushImeSilent(txt) },

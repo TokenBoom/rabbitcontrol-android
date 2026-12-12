@@ -31,10 +31,8 @@ import com.rabbitcontrol.android.core.data.InteractionPrefsStore
 import com.rabbitcontrol.android.core.data.OrientationPreference
 import com.rabbitcontrol.android.core.i18n.AppLocaleManager
 import com.rabbitcontrol.android.core.i18n.AppStrings
-import com.rabbitcontrol.android.core.input.ScancodeMapper
 import com.rabbitcontrol.android.core.session.SessionStatus
 import com.rabbitcontrol.android.core.session.needsDesktopMedia
-import com.rabbitcontrol.android.session.Core
 import com.rabbitcontrol.android.ui.components.AppLockOverlay
 import com.rabbitcontrol.android.ui.components.RabbitToast
 import com.rabbitcontrol.android.ui.components.RabbitToastHost
@@ -152,7 +150,7 @@ class SessionActivity : FragmentActivity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) applyImmersiveBars()
+        if (hasFocus) applyImmersiveBars() else viewModel.resetCapsLockInput()
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -177,32 +175,7 @@ class SessionActivity : FragmentActivity() {
             event.keyCode != KeyEvent.KEYCODE_VOLUME_UP &&
             event.keyCode != KeyEvent.KEYCODE_VOLUME_DOWN
         ) {
-            val mapped = ScancodeMapper.keyCodeToScancodeAndShift(event.keyCode)
-            if (mapped != null && (event.action == KeyEvent.ACTION_DOWN || event.action == KeyEvent.ACTION_UP)) {
-                val (sc, needsShift) = mapped
-                val pressed = event.action == KeyEvent.ACTION_DOWN
-                val sticky = viewModel.stickyModifiers.value
-                val metaMods = ScancodeMapper.metaStateToModifierBits(event.metaState)
-                val combinedMods = metaMods or sticky
-                val shiftAlreadyHeld = (combinedMods and (ScancodeMapper.MOD_LEFT_SHIFT or ScancodeMapper.MOD_RIGHT_SHIFT)) != 0
-                val effectiveMods = if (needsShift) combinedMods or ScancodeMapper.MOD_LEFT_SHIFT else combinedMods
-
-                if (pressed) {
-                    if (needsShift && !shiftAlreadyHeld) {
-                        Core.sendKey(ScancodeMapper.SC_LEFT_SHIFT, true, effectiveMods)
-                    }
-                    Core.sendKey(sc, true, effectiveMods)
-                } else {
-                    Core.sendKey(sc, false, effectiveMods)
-                    if (needsShift && !shiftAlreadyHeld) {
-                        Core.sendKey(ScancodeMapper.SC_LEFT_SHIFT, false, combinedMods)
-                    }
-                    if (!ScancodeMapper.isModifierScancode(sc)) {
-                        viewModel.consumeStickyModifiers()
-                    }
-                }
-                return true
-            }
+            if (viewModel.dispatchRemoteKeyEvent(event)) return true
         }
         return super.dispatchKeyEvent(event)
     }

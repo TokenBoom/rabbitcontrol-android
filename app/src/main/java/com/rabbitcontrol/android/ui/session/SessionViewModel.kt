@@ -1,5 +1,6 @@
 package com.rabbitcontrol.android.ui.session
 
+import android.view.KeyEvent
 import android.view.Surface
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -14,6 +15,7 @@ import com.rabbitcontrol.android.core.data.SessionLayoutStore
 import com.rabbitcontrol.android.core.data.SidebarConfig
 import com.rabbitcontrol.android.core.data.TouchInputMode
 import com.rabbitcontrol.android.core.data.VirtualKeyItem
+import com.rabbitcontrol.android.core.input.RemoteKeyDispatcher
 import com.rabbitcontrol.android.core.input.ScancodeMapper
 import com.rabbitcontrol.android.core.nativebridge.HardwareCodecProbe
 import com.rabbitcontrol.android.core.nativebridge.HudSnapshotModel
@@ -58,6 +60,15 @@ class SessionViewModel(
 
     private val _stickyModifiers = MutableStateFlow(0)
     val stickyModifiers: StateFlow<Int> = _stickyModifiers.asStateFlow()
+
+    private val remoteKeys = RemoteKeyDispatcher({ stickyModifiers.value }, ::consumeStickyModifiers, Core::sendKey)
+
+    fun resetCapsLockInput() = remoteKeys.resetCapsLock()
+
+    fun dispatchRemoteKeyEvent(event: KeyEvent): Boolean {
+        if (sessionState.value.watchOnly) return false
+        return remoteKeys.dispatch(event)
+    }
 
     private val _keyboardMode = MutableStateFlow(RemoteKeyboardMode.Hidden)
     val keyboardMode: StateFlow<RemoteKeyboardMode> = _keyboardMode.asStateFlow()
@@ -104,6 +115,7 @@ class SessionViewModel(
 
     fun onForeground() = sessionManager.onAppForegrounded()
     fun onBackground(screenLocked: Boolean) {
+        resetCapsLockInput()
         releaseAllModifiers()
         sessionManager.onAppBackgrounded(screenLocked)
     }
