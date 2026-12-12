@@ -275,6 +275,8 @@ class SessionManager(
     private val _media = MutableStateFlow(MediaDiagnosticsModel())
     val media: StateFlow<MediaDiagnosticsModel> = _media.asStateFlow()
 
+    private val loggedWindowEventKinds = HashSet<String>()
+
     private val _networkDiagnostics = MutableStateFlow<NetworkDiagnosticsModel?>(null)
     val networkDiagnostics: StateFlow<NetworkDiagnosticsModel?> = _networkDiagnostics.asStateFlow()
 
@@ -376,6 +378,7 @@ class SessionManager(
             _hud.value = HudSnapshotModel()
             _media.value = MediaDiagnosticsModel()
             _networkDiagnostics.value = null
+            loggedWindowEventKinds.clear()
             val isDesktopHost = !deviceOs.equals("android", ignoreCase = true)
             _state.value = ActiveSessionState(
                 targetId = targetId,
@@ -1488,6 +1491,9 @@ class SessionManager(
                 cancelSessionJobs()
                 clearSessionState(SessionStatus.Ended(reason, recoverable, uiErr))
                 scheduleNativeDisconnect(lockRemote = false)
+            }
+            else -> if (SessionUpdateKinds.isWindowModeEvent(kind) && loggedWindowEventKinds.add(kind)) {
+                Log.i("RC_DIAG", "sessionUpdate $kind ignored (window mode not supported on Android yet)")
             }
         }
     }
