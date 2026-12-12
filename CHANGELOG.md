@@ -14,6 +14,27 @@ All notable user-facing changes to **RabbitControl Android** are documented in t
 
 ---
 
+## [v0.2.12] - 2026-12-12
+
+This release bundles signed `rabbitcontrol-core v0.2.78` and `rabbitcontrol-android-media v0.2.78` (ABI v2). It improves screen streaming from Android hosts, local network discovery, connection security, and session diagnostics.
+
+### Changed & Added
+
+- Encode H.264 and HEVC directly in the native Android host encoder through a shared capture surface. The host reuses the same virtual display across resolution changes and reconnects, and retains the Kotlin encoder for compatibility. Diagnostic exports include the active encoder, profile tier, and frame counters (#56).
+- Discover LAN peers with Android's system mDNS service. Improve IPv4 and IPv6 handling, show the host address as soon as hosting starts, and report NAT and direct-connection details in the session's connection panel (#44–#46, #55).
+- Turn native debug logging on or off without restarting on supported cores. Diagnostic ZIPs use the native log directory and include HEVC decoder timing and buffer statistics when available (#55).
+- Enforce mutual TLS 1.3 on all connection paths and require HTTPS for core download mirrors (#51, #53).
+- Update the app to `0.2.12` (`versionCode = 25`).
+
+### Fixed
+
+- Send one Caps Lock toggle per completed press from an external keyboard. Ignore auto-repeat and discard unfinished presses when the app loses focus (#54).
+- Block input and clipboard writes while watching a session, and keep window-stream events from interrupting the Android desktop session (#47, #48).
+- Handle newer host screen and desktop-unlock status fields while retaining compatibility with older hosts (#49).
+- Distinguish encoder initialization failures from screen-capture permission denials, guard the input preview against native errors, and show a localized message when an upload would overwrite an existing file (#50, #52, #53).
+
+---
+
 ## [v0.2.11] - 2026-12-04
 
 This release bundles `rabbitcontrol-android-media v0.2.50` (built on `rabbitcontrol-core v0.2.50`) and overhauls Android host accessibility touch/scroll gesture injection so macOS trackpad/mouse-wheel scrolling and swipe dragging feel smooth and responsive.
