@@ -22,6 +22,13 @@ class SessionTakeoverTest {
     }
 
     @Test
+    fun offlineDeviceCannotBeTakenOverEvenWithStaleBusyStatus() {
+        val offline = device.copy(online = false, busy = true)
+        assertFalse(canOfferSessionTakeover("signal.target_in_session", offline, alreadyRequested = false))
+        assertFalse(canOfferSessionTakeover(RcErrorCodes.SIGNAL_PEER_BUSY, offline, alreadyRequested = false))
+    }
+
+    @Test
     fun legacyBusyRequiresEvidenceOfAnActiveSession() {
         val code = RcErrorCodes.SIGNAL_PEER_BUSY
         assertFalse(canOfferSessionTakeover(code, device, alreadyRequested = false))

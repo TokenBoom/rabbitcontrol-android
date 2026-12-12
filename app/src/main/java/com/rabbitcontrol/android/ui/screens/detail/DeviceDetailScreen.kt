@@ -143,30 +143,39 @@ fun DeviceDetailScreen(
     }
 
     val wallpaperBitmap = rememberWallpaperImage(viewModel.wallpaperCache, liveDevice.id, wallpaperVersion, 960)
-    val isCurrentStreaming = activeSession.targetId == liveDevice.id && activeSession.status is SessionStatus.Streaming
+    val canControl = liveDevice.canRemoteControl
+    val canWol = liveDevice.canWakeOnLan
+    val (statusLabel, statusTone) = when {
+        liveDevice.disabled -> R.string.home_status_disabled to StatusTone.Muted
+        !liveDevice.online -> R.string.home_status_offline to StatusTone.Muted
+        !liveDevice.allowRemoteControl -> R.string.home_remote_control_off to StatusTone.Muted
+        liveDevice.busy -> R.string.home_status_busy to StatusTone.Primary
+        else -> R.string.home_status_online to StatusTone.Success
+    }
+    val isCurrentStreaming = canControl && activeSession.targetId == liveDevice.id && activeSession.status is SessionStatus.Streaming
     val isCurrentToolsOnly = isCurrentStreaming && (activeSession.toolsOnly || activeSession.mediaPaused)
-    val isCurrentConnected = activeSession.isDeviceActivelyConnected(liveDevice.id)
+    val isCurrentConnected = canControl && activeSession.isDeviceActivelyConnected(liveDevice.id)
     val isFav = liveDevice.id in favorites
 
-    var sheetMode by remember(liveDevice.id) { mutableStateOf<DetailSheetMode?>(null) }
-    var powerConfirmKind by remember(liveDevice.id) { mutableStateOf<String?>(null) }
-    var showDisconnectToolsConfirm by remember(liveDevice.id) { mutableStateOf(false) }
+    var sheetMode by remember(liveDevice.id, canControl) { mutableStateOf<DetailSheetMode?>(null) }
+    var powerConfirmKind by remember(liveDevice.id, canControl) { mutableStateOf<String?>(null) }
+    var showDisconnectToolsConfirm by remember(liveDevice.id, isCurrentToolsOnly) { mutableStateOf(false) }
     var showRemoveConfirm by remember(liveDevice.id) { mutableStateOf(false) }
     var showRenameDialog by remember(liveDevice.id) { mutableStateOf(false) }
     val osLabel = remember(liveDevice.os) { formatDetailOs(liveDevice.os) }
 
+    fun enterDesktop(watchOnly: Boolean) {
+        viewModel.startSessionAndNavigate(liveDevice, watchOnly = watchOnly) {
+            onEnterDesktop(watchOnly)
+        }
+    }
+
     fun triggerTool(kind: DeviceToolKind) {
         when (kind) {
-            DeviceToolKind.WatchMode -> {
-                viewModel.startSessionAndNavigate(liveDevice.id, liveDevice.name, liveDevice.os, watchOnly = true, toolsOnly = false) {
-                    onEnterDesktop(true)
-                }
-            }
+            DeviceToolKind.WatchMode -> enterDesktop(watchOnly = true)
             DeviceToolKind.FileTransfer, DeviceToolKind.Terminal, DeviceToolKind.PortMap -> {
                 viewModel.startSessionAndNavigate(
-                    liveDevice.id,
-                    liveDevice.name,
-                    liveDevice.os,
+                    liveDevice,
                     watchOnly = false,
                     toolsOnly = true,
                     terminalListOnly = kind == DeviceToolKind.Terminal,
@@ -238,7 +247,7 @@ fun DeviceDetailScreen(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(196.dp)
+                            .height(if (canControl || canWol) 196.dp else 156.dp)
                             .background(
                                 Brush.verticalGradient(
                                     colors = listOf(palette.heroCardBg, palette.heroDarkBg),
@@ -275,6 +284,15 @@ fun DeviceDetailScreen(
                                 Icon(Icons.Rounded.LaptopMac, null, tint = Color.White, modifier = Modifier.size(26.dp))
                             }
                             Spacer(modifier = Modifier.height(10.dp))
+                            if (!canControl) {
+                                Text(
+                                    text = stringResource(if (statusLabel == R.string.home_status_offline) R.string.home_btn_offline else statusLabel),
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color.White,
+                                )
+                                Spacer(modifier = Modifier.height(4.dp))
+                            }
                             Text(
                                 text = if (isCurrentConnected) {
                                     stringResource(R.string.detail_session_connected)
@@ -284,18 +302,10 @@ fun DeviceDetailScreen(
                                 fontSize = 13.sp,
                                 color = Color(0xFFD4D4D4),
                             )
-                            Spacer(modifier = Modifier.height(16.dp))
-                            val canWol = !liveDevice.online && !liveDevice.disabled && liveDevice.wolCapable
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
+                            if (canControl) {
+                                Spacer(modifier = Modifier.height(16.dp))
                                 Button(
-                                    onClick = {
-                                        viewModel.startSessionAndNavigate(liveDevice.id, liveDevice.name, liveDevice.os, watchOnly = false) {
-                                            onEnterDesktop(false)
-                                        }
-                                    },
+                                    onClick = { enterDesktop(watchOnly = false) },
                                     enabled = !connecting,
                                     shape = RoundedCornerShape(RabbitRadius.Pill),
                                     elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp, 0.dp, 0.dp, 0.dp),
@@ -322,35 +332,35 @@ fun DeviceDetailScreen(
                                         Icon(Icons.AutoMirrored.Rounded.ArrowForward, null, modifier = Modifier.size(18.dp))
                                     }
                                 }
-                                if (canWol) {
-                                    Button(
-                                        onClick = {
-                                            viewModel.sendWakeOnLan(liveDevice.id) { msg ->
-                                                RabbitToast.success(msg)
-                                            }
-                                        },
-                                        enabled = !wolSending,
-                                        shape = RoundedCornerShape(RabbitRadius.Pill),
-                                        elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp, 0.dp, 0.dp, 0.dp),
-                                        colors = ButtonDefaults.buttonColors(
-                                            containerColor = Color(0xFF1F2937),
-                                            contentColor = Color.White,
-                                        ),
-                                        contentPadding = PaddingValues(horizontal = 16.dp),
-                                        modifier = Modifier.height(48.dp),
-                                    ) {
-                                        if (wolSending) {
-                                            CircularProgressIndicator(modifier = Modifier.size(15.dp), color = Color.White, strokeWidth = 2.dp)
-                                        } else {
-                                            Icon(Icons.Rounded.Power, null, modifier = Modifier.size(17.dp))
+                            } else if (canWol) {
+                                Spacer(modifier = Modifier.height(16.dp))
+                                Button(
+                                    onClick = {
+                                        viewModel.sendWakeOnLan(liveDevice.id) { msg ->
+                                            RabbitToast.success(msg)
                                         }
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text(
-                                            stringResource(if (wolSending) R.string.wol_sending else R.string.wol_button),
-                                            fontSize = 14.sp,
-                                            fontWeight = FontWeight.Medium,
-                                        )
+                                    },
+                                    enabled = !wolSending,
+                                    shape = RoundedCornerShape(RabbitRadius.Pill),
+                                    elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp, 0.dp, 0.dp, 0.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = Color(0xFF1F2937),
+                                        contentColor = Color.White,
+                                    ),
+                                    contentPadding = PaddingValues(horizontal = 16.dp),
+                                    modifier = Modifier.height(48.dp),
+                                ) {
+                                    if (wolSending) {
+                                        CircularProgressIndicator(modifier = Modifier.size(15.dp), color = Color.White, strokeWidth = 2.dp)
+                                    } else {
+                                        Icon(Icons.Rounded.Power, null, modifier = Modifier.size(17.dp))
                                     }
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        stringResource(if (wolSending) R.string.wol_sending else R.string.wol_button),
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Medium,
+                                    )
                                 }
                             }
                         }
@@ -360,68 +370,70 @@ fun DeviceDetailScreen(
                 if (isCurrentToolsOnly) {
                     ToolsSessionCard(
                         onDisconnect = { showDisconnectToolsConfirm = true },
-                        onEnterDesktop = { viewModel.upgradeActiveSessionToDesktop { onEnterDesktop(false) } },
+                        onEnterDesktop = { enterDesktop(watchOnly = false) },
                     )
                 }
 
-                // 2x2 Quick Tools Grid
-                RabbitSectionHeader(
-                    title = stringResource(R.string.detail_quick_tools),
-                    trailing = {
-                        Text(
-                            text = stringResource(R.string.detail_custom_order),
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = palette.primaryText,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(RabbitRadius.Sm))
-                                .clickable { sheetMode = DetailSheetMode.ReorderTools }
-                                .padding(horizontal = 6.dp, vertical = 4.dp),
-                        )
-                    },
-                )
+                if (canControl) {
+                    // 2x2 Quick Tools Grid
+                    RabbitSectionHeader(
+                        title = stringResource(R.string.detail_quick_tools),
+                        trailing = {
+                            Text(
+                                text = stringResource(R.string.detail_custom_order),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = palette.primaryText,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(RabbitRadius.Sm))
+                                    .clickable { sheetMode = DetailSheetMode.ReorderTools }
+                                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                            )
+                        },
+                    )
 
-                val rows = toolOrder.chunked(2)
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    rows.forEach { pair ->
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            pair.forEach { tool ->
-                                RabbitCard(
-                                    onClick = if (!connecting) {
-                                        { triggerTool(tool) }
-                                    } else {
-                                        null
-                                    },
-                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 14.dp),
-                                    modifier = Modifier.weight(1f),
-                                ) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(34.dp)
-                                                .clip(RoundedCornerShape(9.dp))
-                                                .background(palette.primarySoft),
-                                            contentAlignment = Alignment.Center,
-                                        ) {
-                                            Icon(toolIcon(tool), null, tint = palette.primaryText, modifier = Modifier.size(18.dp))
+                    val rows = toolOrder.chunked(2)
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        rows.forEach { pair ->
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                pair.forEach { tool ->
+                                    RabbitCard(
+                                        onClick = if (!connecting) {
+                                            { triggerTool(tool) }
+                                        } else {
+                                            null
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 14.dp),
+                                        modifier = Modifier.weight(1f),
+                                    ) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(34.dp)
+                                                    .clip(RoundedCornerShape(9.dp))
+                                                    .background(palette.primarySoft),
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                Icon(toolIcon(tool), null, tint = palette.primaryText, modifier = Modifier.size(18.dp))
+                                            }
+                                            Spacer(modifier = Modifier.width(10.dp))
+                                            Text(
+                                                text = tool.label,
+                                                fontSize = 14.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                color = palette.text,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
                                         }
-                                        Spacer(modifier = Modifier.width(10.dp))
-                                        Text(
-                                            text = tool.label,
-                                            fontSize = 14.sp,
-                                            fontWeight = FontWeight.Medium,
-                                            color = palette.text,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
                                     }
                                 }
-                            }
-                            if (pair.size == 1) {
-                                Spacer(modifier = Modifier.weight(1f))
+                                if (pair.size == 1) {
+                                    Spacer(modifier = Modifier.weight(1f))
+                                }
                             }
                         }
                     }
@@ -429,17 +441,11 @@ fun DeviceDetailScreen(
 
                 // Device Metadata & Power Entry Card
                 RabbitCard(modifier = Modifier.fillMaxWidth()) {
-                    val (statusLabel, statusTone) = when {
-                        liveDevice.disabled -> stringResource(R.string.home_status_disabled) to StatusTone.Muted
-                        liveDevice.busy -> stringResource(R.string.home_status_busy) to StatusTone.Primary
-                        liveDevice.online -> stringResource(R.string.home_status_online) to StatusTone.Success
-                        else -> stringResource(R.string.home_status_offline) to StatusTone.Muted
-                    }
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                         Icon(Icons.Rounded.Computer, null, tint = palette.muted, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(10.dp))
                         Text(stringResource(R.string.detail_device_status), fontSize = 14.sp, color = palette.muted, modifier = Modifier.weight(1f))
-                        RabbitStatusPill(label = statusLabel, tone = statusTone)
+                        RabbitStatusPill(label = stringResource(statusLabel), tone = statusTone)
                     }
 
                     Spacer(modifier = Modifier.height(12.dp))
@@ -480,23 +486,25 @@ fun DeviceDetailScreen(
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(8.dp))
-                    HorizontalDivider(color = palette.line, thickness = 1.dp)
-                    Spacer(modifier = Modifier.height(8.dp))
+                    if (canControl) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        HorizontalDivider(color = palette.line, thickness = 1.dp)
+                        Spacer(modifier = Modifier.height(8.dp))
 
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .defaultMinSize(minHeight = 44.dp)
-                            .clip(RoundedCornerShape(RabbitRadius.Sm))
-                            .clickable { sheetMode = DetailSheetMode.MoreTools }
-                            .padding(vertical = 4.dp),
-                    ) {
-                        Icon(Icons.Rounded.Tune, null, tint = palette.primaryText, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Text(stringResource(R.string.detail_more_and_power), fontSize = 14.sp, fontWeight = FontWeight.Medium, color = palette.text, modifier = Modifier.weight(1f))
-                        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = palette.muted)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 44.dp)
+                                .clip(RoundedCornerShape(RabbitRadius.Sm))
+                                .clickable { sheetMode = DetailSheetMode.MoreTools }
+                                .padding(vertical = 4.dp),
+                        ) {
+                            Icon(Icons.Rounded.Tune, null, tint = palette.primaryText, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Text(stringResource(R.string.detail_more_and_power), fontSize = 14.sp, fontWeight = FontWeight.Medium, color = palette.text, modifier = Modifier.weight(1f))
+                            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = palette.muted)
+                        }
                     }
 
                     if (liveDevice.id in savedTerminalPasswordIds) {
