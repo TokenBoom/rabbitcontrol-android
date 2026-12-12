@@ -280,6 +280,10 @@ class SessionManager(
     private val _hud = MutableStateFlow(HudSnapshotModel())
     val hud: StateFlow<HudSnapshotModel> = _hud.asStateFlow()
 
+    @Volatile
+    var lastMediaDiagnostics: MediaDiagnosticsModel? = null
+        private set
+
     private val _media = MutableStateFlow(MediaDiagnosticsModel())
     val media: StateFlow<MediaDiagnosticsModel> = _media.asStateFlow()
 
@@ -384,6 +388,7 @@ class SessionManager(
             Core.setPreferHardwareDecode(prefs.preferHardwareDecode)
             acquireMulticastLock()
             _hud.value = HudSnapshotModel()
+            lastMediaDiagnostics = null
             _media.value = MediaDiagnosticsModel()
             _networkDiagnostics.value = null
             _hostScreenState.value = null
@@ -1123,7 +1128,7 @@ class SessionManager(
         pollJob = scope.launch {
             while (isActive) {
                 runCatching {
-                    val includeMedia = mediaDiagnosticsVisible ||
+                    val includeMedia = mediaDiagnosticsVisible || prefsStore.state.value.debugLogEnabled ||
                         prefsStore.state.value.showHud ||
                         _state.value.isWaitingForFirstFrame()
                     val raw = Core.pollSessionUpdates(includeMedia)
@@ -1150,30 +1155,19 @@ class SessionManager(
                         payload.optJSONObject("media")?.let { m ->
                             synchronized(lifecycleLock) {
                                 if (requestId != lifecycleId) return@let
-                                val rendered = m.optLong("renderedFrames", 0L)
+                                val diagnostics = MediaDiagnosticsModel.fromJson(m)
+                                val rendered = diagnostics.renderedFrames
                                 if (rendered < firstFrameRenderedBaseline) {
                                     firstFrameRenderedBaseline = 0L
                                 }
                                 val cur = _state.value
                                 val firstFrame = cur.firstFrameSeen || rendered > firstFrameRenderedBaseline
-                                val streamCodec = m.optString("streamCodec")
-                                val codecName = m.optString("codecName")
-                                val hardware = m.optBoolean("hardware")
-                                val lowLatency = m.optBoolean("lowLatency")
                                 if (!cur.firstFrameSeen && firstFrame) {
                                     Log.i("RC_DIAG", "firstFrameSeen renderedFrames=$rendered baseline=$firstFrameRenderedBaseline")
                                     _state.value = cur.copy(firstFrameSeen = true)
                                 }
-                                _media.value = MediaDiagnosticsModel(
-                                    streamCodec = streamCodec,
-                                    codecName = codecName,
-                                    hardware = hardware,
-                                    lowLatency = lowLatency,
-                                    decodedFrames = m.optLong("decodedFrames"),
-                                    renderedFrames = rendered,
-                                    droppedFrames = m.optLong("droppedFrames"),
-                                    surfaceAttached = m.optBoolean("surfaceAttached"),
-                                )
+                                _media.value = diagnostics
+                                lastMediaDiagnostics = diagnostics
                             }
                         }
                         payload.optJSONArray("fileEvents")?.let { arr ->

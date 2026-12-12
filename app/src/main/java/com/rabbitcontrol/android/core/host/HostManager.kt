@@ -159,6 +159,7 @@ class HostManager(
                     starting = false,
                     listening = true,
                     listenAddr = listenAddr,
+                    displayAddr = obj.optString("displayAddr").ifBlank { _state.value.displayAddr },
                     tempCode = pw,
                     allowRemoteAssist = obj.optBoolean("allowRemoteAssist", allowAssist),
                     allowAssistFileTransfer = obj.optBoolean("allowAssistFileTransfer", allowAssistFiles),
@@ -437,7 +438,7 @@ class HostManager(
                 _state.value = _state.value.copy(
                     listening = true,
                     listenAddr = u.optString("listen_addr", _state.value.listenAddr),
-                    displayAddr = u.optString("display_addr"),
+                    displayAddr = u.optString("display_addr").ifBlank { _state.value.displayAddr },
                 )
             }
             "approval_requested" -> {

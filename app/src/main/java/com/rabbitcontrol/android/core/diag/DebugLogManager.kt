@@ -7,9 +7,12 @@ import android.content.Intent
 import android.os.Build
 import android.os.Process
 import android.system.Os
-import android.util.Log
 import androidx.core.content.FileProvider
 import com.rabbitcontrol.android.core.nativebridge.NativeLibraryLoader
+import com.rabbitcontrol.android.core.nativebridge.MediaDiagnosticsModel
+import com.rabbitcontrol.android.session.Core
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.File
@@ -32,48 +35,66 @@ data class DebugLogSummary(
 
 /**
  * Manages RabbitControl native debug logging (`RC_DEBUG_LOG`) and diagnostic log packaging/sharing.
- *
- * `rabbitcontrol-core` caches `RC_DEBUG_LOG` via `OnceLock` on first inspection, so cold-start
- * preferences must be applied to process env before `NativeRuntimeBootstrap.startAsync` loads `.so`.
  */
 object DebugLogManager {
-    private const val TAG = "RC_DIAG"
     const val PREFS_NAME = "rabbitcontrol_interaction_prefs"
     const val PREF_KEY_DEBUG_LOG = "debug_log_enabled"
     const val ENV_DEBUG_LOG = "RC_DEBUG_LOG"
-    const val ENV_CONFIG_DIR = "RABBITCONTROL_CONFIG_DIR"
+    const val ENV_CONFIG_DIR = "RC_CONFIG_DIR"
     const val MAX_LOGCAT_BYTES = 2 * 1024 * 1024
     const val MAX_LOGCAT_LINES = 4000
     private const val ZIP_PREFIX = "rabbitcontrol-android-logs-"
     private const val ZIP_BUFFER_BYTES = 16 * 1024
 
+    private val _nativeEnabled = MutableStateFlow(false)
+    val nativeEnabled = _nativeEnabled.asStateFlow()
+
     @Volatile
-    var processNativeDebugLogEnabled: Boolean = false
-        private set
+    private var supportsHotToggle: Boolean? = null
 
-    fun applyProcessEnvFromSavedPref(context: Context) {
-        val enabled = context
-            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getBoolean(PREF_KEY_DEBUG_LOG, false)
-        runCatching { Os.setenv(ENV_CONFIG_DIR, context.filesDir.absolutePath, true) }
-        runCatching { Os.setenv(ENV_DEBUG_LOG, if (enabled) "1" else "0", true) }
-        processNativeDebugLogEnabled = enabled
-        runCatching {
-            Log.i(TAG, "init debugLog env: RC_DEBUG_LOG=${if (enabled) "1" else "0"} dir=${logsDir(context.filesDir).absolutePath}")
+    private fun savedEnabled(context: Context): Boolean =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getBoolean(PREF_KEY_DEBUG_LOG, false)
+
+    @Synchronized
+    fun prepareNativeLogging(context: Context) {
+        Os.setenv(ENV_CONFIG_DIR, context.filesDir.absolutePath, true)
+        // Probe before initRuntime. Only legacy cores need the preference in the environment.
+        supportsHotToggle = try {
+            Core.isDebugLogEnabled()
+            true
+        } catch (_: UnsatisfiedLinkError) {
+            val enabled = savedEnabled(context)
+            Os.setenv(ENV_DEBUG_LOG, if (enabled) "1" else "0", true)
+            _nativeEnabled.value = enabled
+            false
         }
     }
 
+    @Synchronized
+    fun applySavedAfterInit(context: Context) {
+        if (supportsHotToggle == true) applyToggle(savedEnabled(context))
+    }
+
+    @Synchronized
     fun applyToggle(enabled: Boolean) {
-        runCatching { Os.setenv(ENV_DEBUG_LOG, if (enabled) "1" else "0", true) }
-        runCatching {
-            Log.i(TAG, "debugLogEnabled toggled -> $enabled (processNative=$processNativeDebugLogEnabled)")
+        if (supportsHotToggle == true) {
+            try {
+                Core.setDebugLogEnabled(enabled)
+                _nativeEnabled.value = Core.isDebugLogEnabled()
+                return
+            } catch (_: UnsatisfiedLinkError) {
+                supportsHotToggle = false
+            }
+        }
+        if (supportsHotToggle == false) {
+            Os.setenv(ENV_DEBUG_LOG, if (enabled) "1" else "0", true)
         }
     }
 
-    fun needsRestartForNativeCore(desiredEnabled: Boolean): Boolean =
-        desiredEnabled != processNativeDebugLogEnabled
-
-    internal fun logsDir(filesDir: File): File = File(filesDir, "logs")
+    internal fun logsDir(filesDir: File): File {
+        val path = if (supportsHotToggle == true) runCatching { Core.debugLogDir() }.getOrNull() else null
+        return if (path.isNullOrBlank()) File(filesDir, "logs") else File(path)
+    }
 
     internal fun exportCacheDir(cacheDir: File): File = File(cacheDir, "debug_logs")
 
@@ -161,7 +182,7 @@ object DebugLogManager {
         }
     }
 
-    fun exportDiagnosticZip(context: Context, desiredEnabled: Boolean): File {
+    fun exportDiagnosticZip(context: Context, desiredEnabled: Boolean, media: MediaDiagnosticsModel?): File {
         val cacheDir = exportCacheDir(context.cacheDir)
         if (cacheDir.isDirectory) {
             cacheDir.listFiles()
@@ -170,7 +191,7 @@ object DebugLogManager {
         }
         val nativeFiles = listNativeLogFiles(logsDir(context.filesDir))
         val logcat = captureCurrentProcessLogcat()
-        val deviceInfo = buildDeviceInfoReport(context, desiredEnabled, nativeFiles)
+        val deviceInfo = buildDeviceInfoReport(context, desiredEnabled, nativeFiles, media)
         val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
         val zipFile = File(cacheDir, "$ZIP_PREFIX$stamp.zip")
         return buildDiagnosticZip(
@@ -207,6 +228,7 @@ object DebugLogManager {
         context: Context,
         desiredEnabled: Boolean,
         nativeFiles: List<File>,
+        media: MediaDiagnosticsModel?,
     ): String {
         val now = Date()
         val utcFmt = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply {
@@ -240,7 +262,8 @@ object DebugLogManager {
             appendLine("supported_abis: ${Build.SUPPORTED_ABIS.joinToString(",")}")
             appendLine("pid: ${Process.myPid()}")
             appendLine("debug_log_pref_enabled: $desiredEnabled")
-            appendLine("debug_log_process_native_active: $processNativeDebugLogEnabled")
+            appendLine("debug_log_process_native_active: ${nativeEnabled.value}")
+            if (media != null) appendLine("media_diagnostics: $media")
             appendLine("native_logs_dir: ${logsDir(context.filesDir).absolutePath}")
             appendLine("native_log_files (${nativeFiles.size}):")
             if (nativeFiles.isEmpty()) {

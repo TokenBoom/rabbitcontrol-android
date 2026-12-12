@@ -12,6 +12,11 @@ internal object Core {
         NativeLibraryLoader.ensureLoaded()
     }
 
+    external fun setDebugLogEnabled(enabled: Boolean)
+    external fun isDebugLogEnabled(): Boolean
+    external fun debugLogDir(): String
+    external fun setDebugLogDir(dir: String?): Boolean
+
     external fun coreInfo(): String
     external fun resolveUiError(code: String, detail: String? = null): String
     external fun setProxyConfig(configJson: String): String

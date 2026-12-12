@@ -6,6 +6,7 @@ import android.os.Environment
 import android.system.Os
 import android.util.Log
 import com.rabbitcontrol.android.core.data.InteractionPrefsStore
+import com.rabbitcontrol.android.core.diag.DebugLogManager
 import com.rabbitcontrol.android.core.data.ProxyConfigStore
 import com.rabbitcontrol.android.core.session.NetworkInterfaceSnapshotMonitor
 import com.rabbitcontrol.android.core.session.NsdLanDiscovery
@@ -52,12 +53,14 @@ internal object NativeRuntimeBootstrap {
             NativeLibraryLoader.bindApplication(appContext)
             runCatching { configureHostFileTransferHome(appContext) }
                 .onFailure { Log.w("RC_DIAG", "Could not configure host file transfer directory", it) }
+            DebugLogManager.prepareNativeLogging(appContext)
             val rawInfo = runCatching { Core.coreInfo() }.getOrNull()
             val deviceName = Build.MODEL?.takeIf { it.isNotBlank() } ?: "Android"
             val deviceKey = DeviceKeyProvider.resolveStableDeviceKey(appContext).orEmpty()
             val codecsJson = HardwareCodecProbe.probeCodecCandidatesJson()
             runCatching { DeviceHardwareProbe.publish(appContext) }
             Core.initRuntime(appContext.filesDir.absolutePath, deviceName, deviceKey, codecsJson)
+            DebugLogManager.applySavedAfterInit(appContext)
             runCatching { NetworkInterfaceSnapshotMonitor.pushSnapshotNow(appContext, force = true) }
             ProxyConfigStore(appContext).applySavedOnStartup()
             val upnpEnabled = InteractionPrefsStore(appContext).state.value.upnpEnabled

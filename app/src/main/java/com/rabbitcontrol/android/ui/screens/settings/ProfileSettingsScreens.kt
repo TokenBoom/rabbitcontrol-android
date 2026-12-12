@@ -122,6 +122,7 @@ import com.rabbitcontrol.android.core.data.ProxyConfigStore
 import com.rabbitcontrol.android.core.data.ProxyModeOption
 import com.rabbitcontrol.android.core.data.ProxyProtocolOption
 import com.rabbitcontrol.android.core.data.TouchInputMode
+import com.rabbitcontrol.android.core.session.SessionManager
 import com.rabbitcontrol.android.core.diag.DebugLogManager
 import com.rabbitcontrol.android.core.error.RcUiErrorCodec
 import com.rabbitcontrol.android.core.host.HostManager
@@ -310,6 +311,9 @@ fun HostSettingsScreen(
                 )
 
                 if (hostState.enabled) {
+                    if (hostState.displayAddr.isNotBlank()) {
+                        Text(hostState.displayAddr, color = palette.muted, fontSize = 13.sp)
+                    }
                     if (hostState.connectedPeer != null) {
                         Spacer(modifier = Modifier.height(6.dp))
                         Row(
@@ -2234,6 +2238,8 @@ fun GeneralSettingsScreen(
     val scope = rememberCoroutineScope()
     val lifecycleOwner = LocalLifecycleOwner.current
     val prefsStore: InteractionPrefsStore = koinInject()
+    val sessionManager: SessionManager = koinInject()
+    val nativeLoggingEnabled by DebugLogManager.nativeEnabled.collectAsStateWithLifecycle()
     val coreUpdateManager: CoreUpdateManager = koinInject()
     val prefs by prefsStore.state.collectAsStateWithLifecycle()
     val languageMode by AppLocaleManager.mode.collectAsStateWithLifecycle()
@@ -2378,7 +2384,7 @@ fun GeneralSettingsScreen(
             }
 
             RabbitCard(modifier = Modifier.fillMaxWidth()) {
-                val needsRestart = DebugLogManager.needsRestartForNativeCore(prefs.debugLogEnabled)
+                val needsRestart = prefs.debugLogEnabled != nativeLoggingEnabled
                 val (statusLabel, statusTone) = when {
                     needsRestart -> stringResource(R.string.debug_log_status_pending_restart) to StatusTone.Warning
                     prefs.debugLogEnabled -> stringResource(R.string.debug_log_status_active) to StatusTone.Success
@@ -2500,7 +2506,7 @@ fun GeneralSettingsScreen(
                             scope.launch {
                                 val res = withContext(Dispatchers.IO) {
                                     runCatching {
-                                        DebugLogManager.exportDiagnosticZip(context, prefs.debugLogEnabled)
+                                        DebugLogManager.exportDiagnosticZip(context, prefs.debugLogEnabled, sessionManager.lastMediaDiagnostics)
                                     }
                                 }
                                 exportingLogs = false

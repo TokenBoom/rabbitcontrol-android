@@ -122,7 +122,35 @@ data class MediaDiagnosticsModel(
     val renderedFrames: Long = 0L,
     val droppedFrames: Long = 0L,
     val surfaceAttached: Boolean = false,
-)
+    val inputDequeueRetries: Long = 0L,
+    val inputDequeueTimeouts: Long = 0L,
+    val inputDequeueErrors: Long = 0L,
+    val inputBufferTooSmall: Long = 0L,
+    val needKeyframeReturns: Long = 0L,
+    val inputDequeueMaxUs: Long = 0L,
+    val decodeMaxUs: Long = 0L,
+) {
+    companion object {
+        fun fromJson(json: JSONObject): MediaDiagnosticsModel =
+            MediaDiagnosticsModel(
+                streamCodec = json.optString("streamCodec"),
+                codecName = json.optString("codecName"),
+                hardware = json.optBoolean("hardware"),
+                lowLatency = json.optBoolean("lowLatency"),
+                decodedFrames = json.optLong("decodedFrames"),
+                renderedFrames = json.optLong("renderedFrames"),
+                droppedFrames = json.optLong("droppedFrames"),
+                surfaceAttached = json.optBoolean("surfaceAttached"),
+                inputDequeueRetries = json.optLong("inputDequeueRetries", 0L),
+                inputDequeueTimeouts = json.optLong("inputDequeueTimeouts", 0L),
+                inputDequeueErrors = json.optLong("inputDequeueErrors", 0L),
+                inputBufferTooSmall = json.optLong("inputBufferTooSmall", 0L),
+                needKeyframeReturns = json.optLong("needKeyframeReturns", 0L),
+                inputDequeueMaxUs = json.optLong("inputDequeueMaxUs", 0L),
+                decodeMaxUs = json.optLong("decodeMaxUs", 0L),
+            )
+    }
+}
 
 fun normalizeVideoCodecId(raw: String?): String? {
     val norm = raw?.trim()?.lowercase().orEmpty()
