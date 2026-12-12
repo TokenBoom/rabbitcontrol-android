@@ -62,6 +62,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.rabbitcontrol.android.R
 import com.rabbitcontrol.android.core.i18n.NativeErrorLocalizer
+import com.rabbitcontrol.android.core.session.NetworkAddressFormat
 import com.rabbitcontrol.android.ui.components.RabbitCard
 import com.rabbitcontrol.android.ui.components.RabbitDialog
 import com.rabbitcontrol.android.ui.components.RabbitEmptyState
@@ -333,7 +334,7 @@ private fun PortMapRuleCard(
                 }
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    "127.0.0.1:${rule.localPort} → ${rule.targetAddr}:${rule.targetPort}",
+                    "127.0.0.1:${rule.localPort} → ${NetworkAddressFormat.authority(rule.targetAddr, rule.targetPort)}",
                     fontFamily = FontFamily.Monospace,
                     fontSize = 13.sp,
                     color = palette.primaryText,

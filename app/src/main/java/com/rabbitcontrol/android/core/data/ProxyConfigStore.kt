@@ -11,6 +11,7 @@ import com.rabbitcontrol.android.core.error.RcUiErrorCodec
 import com.rabbitcontrol.android.core.error.RcUiErrorException
 import com.rabbitcontrol.android.core.i18n.AppStrings
 import com.rabbitcontrol.android.core.nativebridge.NativeRuntimeBootstrap
+import com.rabbitcontrol.android.core.session.NetworkAddressFormat
 import com.rabbitcontrol.android.session.Core
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -73,7 +74,7 @@ data class ProxyConfigModel(
     fun summaryLabel(): String = when (mode) {
         ProxyModeOption.None -> AppStrings.get(R.string.proxy_mode_none, "直连（无代理）")
         ProxyModeOption.System -> AppStrings.get(R.string.proxy_mode_system, "跟随系统代理")
-        ProxyModeOption.Manual -> "${protocol.wireValue.uppercase()} ${host.trim()}:$port"
+        ProxyModeOption.Manual -> "${protocol.wireValue.uppercase()} ${NetworkAddressFormat.authority(host, port)}"
     }
 }
 

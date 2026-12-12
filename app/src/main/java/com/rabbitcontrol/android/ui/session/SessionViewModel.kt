@@ -21,6 +21,7 @@ import com.rabbitcontrol.android.core.nativebridge.LocalCodecSupport
 import com.rabbitcontrol.android.core.nativebridge.MediaDiagnosticsModel
 import com.rabbitcontrol.android.core.session.ActiveSessionState
 import com.rabbitcontrol.android.core.session.ClipboardSyncBridge
+import com.rabbitcontrol.android.core.session.NetworkDiagnosticsModel
 import com.rabbitcontrol.android.core.session.SessionManager
 import com.rabbitcontrol.android.core.session.isWaitingForFirstFrame
 import com.rabbitcontrol.android.session.Core
@@ -47,6 +48,7 @@ class SessionViewModel(
     val sessionState: StateFlow<ActiveSessionState> = sessionManager.state
     val hud: StateFlow<HudSnapshotModel> = sessionManager.hud
     val media: StateFlow<MediaDiagnosticsModel> = sessionManager.media
+    val networkDiagnostics: StateFlow<NetworkDiagnosticsModel?> = sessionManager.networkDiagnostics
     val prefs: StateFlow<InteractionPrefs> = prefsStore.state
     val sidebarConfig: StateFlow<SidebarConfig> = layoutStore.sidebarConfig
     val keymapState: StateFlow<KeyMapState> = layoutStore.keymapState

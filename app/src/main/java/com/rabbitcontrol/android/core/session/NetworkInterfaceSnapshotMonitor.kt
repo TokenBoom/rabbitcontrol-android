@@ -2,6 +2,7 @@ package com.rabbitcontrol.android.core.session
 
 import android.content.Context
 import android.net.ConnectivityManager
+import android.net.LinkAddress
 import android.net.LinkProperties
 import android.net.Network
 import android.net.NetworkCapabilities
@@ -31,6 +32,8 @@ internal object NetworkInterfaceSnapshotBuilder {
         val isMulticast: Boolean = false,
         val isAnyLocal: Boolean = false,
         val isIpv4MappedIpv6: Boolean = false,
+        val isDeprecated: Boolean = false,
+        val isTentative: Boolean = false,
     )
 
     data class RawNetworkRecord(
@@ -75,31 +78,10 @@ internal object NetworkInterfaceSnapshotBuilder {
             val v6List = ArrayList<String>()
 
             for (addr in record.addresses) {
-                if (addr.isLoopback || addr.isLinkLocal || addr.isMulticast || addr.isAnyLocal || addr.isIpv4MappedIpv6) {
-                    continue
-                }
-                var host = addr.hostAddress.trim().trimStart('/')
-                val zoneIdx = host.indexOf('%')
-                if (zoneIdx >= 0) {
-                    host = host.substring(0, zoneIdx)
-                }
-                if (host.isEmpty()) continue
+                val host = usableHost(addr) ?: continue
                 if (addr.isIpv6) {
-                    if (host.startsWith("::ffff:", ignoreCase = true) ||
-                        host == "::1" ||
-                        host == "::" ||
-                        isIpv6LinkLocal(host)
-                    ) {
-                        continue
-                    }
                     v6List.add(host)
                 } else {
-                    if (host.startsWith("127.") ||
-                        host.startsWith("169.254.") ||
-                        host == "0.0.0.0"
-                    ) {
-                        continue
-                    }
                     val formatted = if (addr.prefixLength != null && addr.prefixLength in 1..32) {
                         "$host/${addr.prefixLength}"
                     } else {
@@ -130,7 +112,7 @@ internal object NetworkInterfaceSnapshotBuilder {
                     name = acc.name,
                     index = acc.index,
                     ipv4s = acc.ipv4s.toList(),
-                    globalIpv6s = acc.globalIpv6s.toList(),
+                    globalIpv6s = acc.globalIpv6s.sortedBy { NetworkAddressFormat.isIpv6Ula(it) },
                     kindHint = acc.kindHint,
                 )
             }
@@ -158,13 +140,46 @@ internal object NetworkInterfaceSnapshotBuilder {
         return array.toString()
     }
 
-    private fun isIpv6LinkLocal(host: String): Boolean {
-        if (host.length < 4) return false
-        val prefix = host.substring(0, 4).lowercase()
-        return prefix.startsWith("fe8") ||
-            prefix.startsWith("fe9") ||
-            prefix.startsWith("fea") ||
-            prefix.startsWith("feb")
+    private const val IFA_F_OPTIMISTIC = 0x04
+    private const val IFA_F_DADFAILED = 0x08
+    private const val IFA_F_DEPRECATED = 0x20
+    private const val IFA_F_TENTATIVE = 0x40
+
+    /** Optimistic-DAD addresses (RFC 4429) are usable even though the kernel also reports them tentative/deprecated. */
+    fun isDeprecatedFlags(flags: Int): Boolean = flags and IFA_F_DEPRECATED != 0 && flags and IFA_F_OPTIMISTIC == 0
+
+    fun isTentativeFlags(flags: Int): Boolean =
+        flags and IFA_F_DADFAILED != 0 || flags and IFA_F_TENTATIVE != 0 && flags and IFA_F_OPTIMISTIC == 0
+
+    /**
+     * Route fingerprint for switch detection: IPv4 keeps `addr/prefix`, IPv6 GUA/ULA collapse to
+     * their `/64` so RFC 4941 privacy address rotation does not trigger reconnect storms.
+     */
+    fun routeFingerprint(interfaceName: String?, addresses: Iterable<RawAddressRecord>): String {
+        val keys = addresses.mapNotNull { addr ->
+            val host = usableHost(addr) ?: return@mapNotNull null
+            if (addr.isIpv6) NetworkAddressFormat.ipv6Prefix64(host) ?: host else "$host/${addr.prefixLength ?: 32}"
+        }.distinct().sorted()
+        return interfaceName.orEmpty().trim() + "|" + keys.joinToString(",")
+    }
+
+    /** Strips `/` and `%zone`, returning null for loopback, link-local, multicast, mapped, deprecated, or tentative addresses. */
+    private fun usableHost(addr: RawAddressRecord): String? {
+        if (addr.isLoopback || addr.isLinkLocal || addr.isMulticast || addr.isAnyLocal || addr.isIpv4MappedIpv6 ||
+            addr.isDeprecated || addr.isTentative
+        ) {
+            return null
+        }
+        val host = addr.hostAddress.trim().trimStart('/').substringBefore('%')
+        if (host.isEmpty()) return null
+        return if (addr.isIpv6) {
+            host.takeUnless {
+                it.startsWith("::ffff:", ignoreCase = true) || it == "::1" || it == "::" ||
+                    NetworkAddressFormat.isIpv6LinkLocal(it) || !it.contains(':')
+            }
+        } else {
+            host.takeUnless { it.startsWith("127.") || it.startsWith("169.254.") || it == "0.0.0.0" }
+        }
     }
 }
 
@@ -342,20 +357,7 @@ internal object NetworkInterfaceSnapshotMonitor {
                     caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ||
                     caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
                 )
-            val addrs = lp.linkAddresses.mapNotNull { linkAddr ->
-                val inet: InetAddress = linkAddr.address ?: return@mapNotNull null
-                val host = inet.hostAddress ?: return@mapNotNull null
-                NetworkInterfaceSnapshotBuilder.RawAddressRecord(
-                    hostAddress = host,
-                    prefixLength = linkAddr.prefixLength,
-                    isIpv6 = inet is Inet6Address,
-                    isLoopback = inet.isLoopbackAddress,
-                    isLinkLocal = inet.isLinkLocalAddress,
-                    isMulticast = inet.isMulticastAddress,
-                    isAnyLocal = inet.isAnyLocalAddress,
-                    isIpv4MappedIpv6 = inet is Inet6Address && isIpv4Mapped(inet),
-                )
-            }
+            val addrs = lp.linkAddresses.mapNotNull { it.toRawAddressRecord() }
             if (addrs.isNotEmpty()) {
                 records.add(
                     NetworkInterfaceSnapshotBuilder.RawNetworkRecord(
@@ -370,13 +372,30 @@ internal object NetworkInterfaceSnapshotMonitor {
         }
         return NetworkInterfaceSnapshotBuilder.buildEntries(records)
     }
+}
 
-    private fun isIpv4Mapped(addr: Inet6Address): Boolean {
-        val raw = addr.address
-        if (raw.size != 16) return false
-        for (i in 0 until 10) {
-            if (raw[i].toInt() != 0) return false
-        }
-        return raw[10] == 0xFF.toByte() && raw[11] == 0xFF.toByte()
+internal fun LinkAddress.toRawAddressRecord(): NetworkInterfaceSnapshotBuilder.RawAddressRecord? {
+    val inet: InetAddress = address ?: return null
+    val host = inet.hostAddress ?: return null
+    return NetworkInterfaceSnapshotBuilder.RawAddressRecord(
+        hostAddress = host,
+        prefixLength = prefixLength,
+        isIpv6 = inet is Inet6Address,
+        isLoopback = inet.isLoopbackAddress,
+        isLinkLocal = inet.isLinkLocalAddress,
+        isMulticast = inet.isMulticastAddress,
+        isAnyLocal = inet.isAnyLocalAddress,
+        isIpv4MappedIpv6 = inet is Inet6Address && isIpv4Mapped(inet),
+        isDeprecated = NetworkInterfaceSnapshotBuilder.isDeprecatedFlags(flags),
+        isTentative = NetworkInterfaceSnapshotBuilder.isTentativeFlags(flags),
+    )
+}
+
+private fun isIpv4Mapped(addr: Inet6Address): Boolean {
+    val raw = addr.address
+    if (raw.size != 16) return false
+    for (i in 0 until 10) {
+        if (raw[i].toInt() != 0) return false
     }
+    return raw[10] == 0xFF.toByte() && raw[11] == 0xFF.toByte()
 }

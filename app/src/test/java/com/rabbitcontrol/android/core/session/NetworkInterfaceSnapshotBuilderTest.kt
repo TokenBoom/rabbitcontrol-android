@@ -141,4 +141,26 @@ class NetworkInterfaceSnapshotBuilderTest {
         assertEquals(listOf("2001:db8::10"), merged.globalIpv6s)
         assertEquals("overlay_vpn", merged.kindHint)
     }
+
+    @Test
+    fun keepsGuaAndUlaWithGuaFirstAndDropsDeprecatedTentative() {
+        val entries = NetworkInterfaceSnapshotBuilder.buildEntries(
+            listOf(
+                RawNetworkRecord(
+                    interfaceName = "wlan0",
+                    interfaceIndex = 3,
+                    addresses = listOf(
+                        RawAddressRecord("fd00:1:2:3::10", 64, isIpv6 = true),
+                        RawAddressRecord("240e:1:2:3::10", 64, isIpv6 = true),
+                        RawAddressRecord("240e:1:2:3::dead", 64, isIpv6 = true, isDeprecated = true),
+                        RawAddressRecord("240e:1:2:3::beef", 64, isIpv6 = true, isTentative = true),
+                        RawAddressRecord("fe80::1", 64, isIpv6 = true),
+                    ),
+                    hasVpnTransport = false,
+                    hasPhysicalTransport = true,
+                ),
+            ),
+        )
+        assertEquals(listOf("240e:1:2:3::10", "fd00:1:2:3::10"), entries.single().globalIpv6s)
+    }
 }
