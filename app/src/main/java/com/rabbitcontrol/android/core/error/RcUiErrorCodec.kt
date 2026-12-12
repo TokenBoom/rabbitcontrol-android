@@ -93,7 +93,8 @@ object RcUiErrorCodec {
         }
         val defaultPresentation = presentationOverride ?: when (canonical) {
             RcErrorCodes.VALIDATION_INVALID_INPUT -> RcErrorPresentation.INLINE
-            RcErrorCodes.PLATFORM_ANDROID_ACCESSIBILITY_DENIED -> RcErrorPresentation.BANNER
+            RcErrorCodes.PLATFORM_ANDROID_ACCESSIBILITY_DENIED,
+            RcErrorCodes.CODEC_ENCODER_INIT_FAILED -> RcErrorPresentation.BANNER
             RcErrorCodes.PLATFORM_ANDROID_MEDIA_PROJECTION_DENIED -> RcErrorPresentation.MODAL
             else -> RcErrorPresentation.TOAST
         }

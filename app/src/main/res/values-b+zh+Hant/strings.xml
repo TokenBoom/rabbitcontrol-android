@@ -102,6 +102,7 @@
     <string name="host_notif_text">允許其他裝置遠端檢視或控制目前手機</string>
     <string name="host_notif_stop">停止被控</string>
     <string name="host_err_projection_denied">無法取得螢幕分享授權</string>
+    <string name="host_err_encoder_init_failed">硬體視訊編碼器初始化失敗，請重試或改用 H.264</string>
     <string name="host_err_start_failed">啟動被控服務失敗</string>
 
     <string name="session_notif_channel">遠端控制工作階段</string>

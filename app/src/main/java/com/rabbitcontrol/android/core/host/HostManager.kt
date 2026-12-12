@@ -214,13 +214,7 @@ class HostManager(
             }
             if (pending != null && screenEncoder === enc && !enc.isEncoding()) {
                 Log.i("RC_DIAG", "HostManager replaying early encoder start cmd")
-                enc.startOrReconfigure(
-                    width = pending.optInt("width", 1080),
-                    height = pending.optInt("height", 2400),
-                    fps = pending.optInt("fps", 60),
-                    bitrateBps = pending.optInt("bitrate_bps", DEFAULT_AUTO_START_BITRATE_BPS),
-                    codecName = pending.optString("codec", "h264"),
-                )
+                startEncoder(enc, pending)
             }
         }
     }
@@ -513,6 +507,28 @@ class HostManager(
         }
     }
 
+    /** MediaCodec failures are reported as `codec.encoder_init_failed`, never as a missing screen-capture permission. */
+    private fun startEncoder(enc: HostScreenEncoder, cmd: JSONObject) {
+        val codecName = cmd.optString("codec", "h264")
+        runCatching {
+            enc.startOrReconfigure(
+                width = cmd.optInt("width", 1080),
+                height = cmd.optInt("height", 2400),
+                fps = cmd.optInt("fps", 60),
+                bitrateBps = cmd.optInt("bitrate_bps", DEFAULT_AUTO_START_BITRATE_BPS),
+                codecName = codecName,
+            )
+        }.onFailure { err ->
+            Log.e("RC_DIAG", "HostScreenEncoder start failed codec=$codecName", err)
+            val uiErr = RcUiErrorCodec.resolvePlatformError(
+                code = RcErrorCodes.CODEC_ENCODER_INIT_FAILED,
+                detail = "codec=$codecName: ${err.message.orEmpty()}",
+                fallbackMessage = AppStrings.get(R.string.host_err_encoder_init_failed, "硬件视频编码器初始化失败，请重试或改用 H.264"),
+            )
+            _state.value = _state.value.copy(lastError = uiErr.message.ifBlank { uiErr.title }, lastUiError = uiErr)
+        }
+    }
+
     private fun handleEncoderCommand(cmd: JSONObject) {
         val kind = cmd.optString("kind")
         val enc = screenEncoder
@@ -526,13 +542,7 @@ class HostManager(
         when (kind) {
             "start" -> {
                 pendingStartEncoderCmd = null
-                enc.startOrReconfigure(
-                    width = cmd.optInt("width", 1080),
-                    height = cmd.optInt("height", 2400),
-                    fps = cmd.optInt("fps", 60),
-                    bitrateBps = cmd.optInt("bitrate_bps", DEFAULT_AUTO_START_BITRATE_BPS),
-                    codecName = cmd.optString("codec", "h264"),
-                )
+                startEncoder(enc, cmd)
             }
             "stop" -> {
                 pendingStartEncoderCmd = null

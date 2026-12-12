@@ -108,4 +108,17 @@ class RcUiErrorCodecTest {
         assertEquals(RcErrorPresentation.INLINE, ui.presentation)
         assertEquals("Port out of range", ui.message)
     }
+
+    @Test
+    fun encoderInitFailureIsBannerRetryNotProjectionPermission() {
+        val ui = RcUiErrorCodec.resolvePlatformError(
+            code = "hardware_encoder_init_failed",
+            detail = "codec=hevc: configure failed",
+            fallbackMessage = "硬件视频编码器初始化失败",
+        )
+        assertEquals(RcErrorCodes.CODEC_ENCODER_INIT_FAILED, ui.code)
+        assertEquals(RcErrorPresentation.BANNER, ui.presentation)
+        assertEquals(RcErrorAction.RETRY, ui.action)
+        assertEquals("codec=hevc: configure failed", ui.detail)
+    }
 }
