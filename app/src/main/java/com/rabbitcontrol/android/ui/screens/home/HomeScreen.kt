@@ -65,6 +65,7 @@ import androidx.compose.material.icons.rounded.StarOutline
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.WifiOff
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -105,6 +106,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
@@ -144,9 +146,11 @@ import com.rabbitcontrol.android.ui.components.RabbitSegmentedControl
 import com.rabbitcontrol.android.ui.components.RabbitStatusPill
 import com.rabbitcontrol.android.ui.components.RabbitTextField
 import com.rabbitcontrol.android.ui.components.RabbitToast
+import com.rabbitcontrol.android.ui.components.RcErrorHub
 import com.rabbitcontrol.android.ui.components.StatusTone
 import com.rabbitcontrol.android.ui.screens.auth.AuthStep
 import com.rabbitcontrol.android.ui.screens.detail.DeviceDetailScreen
+import com.rabbitcontrol.android.ui.screens.detail.DeviceDetailViewModel
 import com.rabbitcontrol.android.ui.screens.settings.AboutScreen
 import com.rabbitcontrol.android.ui.screens.settings.GeneralSettingsScreen
 import com.rabbitcontrol.android.ui.screens.settings.HostSettingsScreen
@@ -513,6 +517,22 @@ private fun DevicesTab(
     var selectedDeviceId by rememberSaveable { mutableStateOf<String?>(null) }
     val pullState = rememberPullToRefreshState()
 
+    // Own instance: the embedded detail pane keeps its own connect state and error presentation.
+    val quickConnect: DeviceDetailViewModel = koinViewModel(key = "home-quick-connect")
+    val quickConnecting by quickConnect.connecting.collectAsStateWithLifecycle()
+    val quickConnectError by quickConnect.connectError.collectAsStateWithLifecycle()
+    var quickConnectId by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(quickConnectError) {
+        quickConnectError?.let {
+            RcErrorHub.present(it)
+            quickConnect.clearError()
+        }
+    }
+    val connectDesktop: (RemoteDevice) -> Unit = { dev ->
+        quickConnectId = dev.id
+        quickConnect.startSessionAndNavigate(dev, watchOnly = false, onReady = onReturnToDesktop)
+    }
+
     val controllableDevices = remember(devices) { devices.filter { it.allowRemoteControl } }
     val nonControllableDevices = remember(devices) { devices.filterNot { it.allowRemoteControl } }
     val (online, offline) = remember(controllableDevices) {
@@ -841,6 +861,8 @@ private fun DevicesTab(
                                     onOpenDevice(dev)
                                 }
                             },
+                            onConnect = { connectDesktop(dev) },
+                            connecting = quickConnecting && quickConnectId == dev.id,
                             onRename = { renameTarget = dev },
                             onRemove = { removeTarget = dev },
                         )
@@ -1125,6 +1147,8 @@ private fun DeviceCard(
     onClick: () -> Unit,
     onRename: () -> Unit,
     onRemove: () -> Unit,
+    onConnect: (() -> Unit)? = null,
+    connecting: Boolean = false,
 ) {
     val palette = LocalRabbitPalette.current
     var menuExpanded by remember { mutableStateOf(false) }
@@ -1280,18 +1304,37 @@ private fun DeviceCard(
                                 .clip(RoundedCornerShape(8.dp))
                                 .background(palette.field)
                                 .border(1.dp, palette.line, RoundedCornerShape(8.dp))
+                                .then(
+                                    if (onConnect != null) {
+                                        Modifier.clickable(enabled = !connecting, role = Role.Button, onClick = onConnect)
+                                    } else {
+                                        Modifier
+                                    },
+                                )
                                 .padding(horizontal = 8.dp, vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(3.dp),
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.PlayArrow,
-                                contentDescription = null,
-                                tint = palette.primaryText,
-                                modifier = Modifier.size(14.dp),
-                            )
+                            if (connecting) {
+                                CircularProgressIndicator(
+                                    color = palette.primaryText,
+                                    strokeWidth = 1.5.dp,
+                                    modifier = Modifier.size(12.dp),
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.PlayArrow,
+                                    contentDescription = null,
+                                    tint = palette.primaryText,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                            }
                             Text(
-                                text = if (device.busy) stringResource(R.string.home_btn_resume_control) else stringResource(R.string.home_btn_connect_desktop),
+                                text = when {
+                                    connecting -> stringResource(R.string.detail_connecting)
+                                    device.busy -> stringResource(R.string.home_btn_resume_control)
+                                    else -> stringResource(R.string.home_btn_connect_desktop)
+                                },
                                 fontSize = 11.sp,
                                 lineHeight = 14.sp,
                                 fontWeight = FontWeight.Medium,
