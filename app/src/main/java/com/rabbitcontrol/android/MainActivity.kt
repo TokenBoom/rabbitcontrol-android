@@ -322,7 +322,7 @@ private fun RabbitControlNavRoot(
                         DeviceToolKind.FileTransfer -> navController.navigate("transfer")
                         DeviceToolKind.Terminal -> navController.navigate("terminal")
                         DeviceToolKind.PortMap -> navController.navigate("portmap")
-                        DeviceToolKind.WatchMode -> onOpenSessionActivity()
+                        DeviceToolKind.WatchMode, DeviceToolKind.AppWindows -> onOpenSessionActivity()
                     }
                 },
                 onOpenPreviewCheck = onOpenPreviewActivity,
@@ -358,7 +358,7 @@ private fun RabbitControlNavRoot(
                         DeviceToolKind.FileTransfer -> navController.navigate("transfer")
                         DeviceToolKind.Terminal -> navController.navigate("terminal")
                         DeviceToolKind.PortMap -> navController.navigate("portmap")
-                        DeviceToolKind.WatchMode -> onOpenSessionActivity()
+                        DeviceToolKind.WatchMode, DeviceToolKind.AppWindows -> onOpenSessionActivity()
                     }
                 },
             )

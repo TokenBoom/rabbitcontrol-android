@@ -34,9 +34,10 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -81,6 +82,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -97,6 +99,7 @@ import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layoutId
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
@@ -108,6 +111,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -175,13 +179,13 @@ fun DesktopSessionScreen(
     ) {
         val isPortrait = maxHeight >= maxWidth
         val isTabletDevice = LocalConfiguration.current.smallestScreenWidthDp >= 600
-        val screenWidthPx = constraints.maxWidth.toFloat()
-        val pxPerDp = if (maxWidth.value > 0f) screenWidthPx / maxWidth.value else 1f
-        val screenHeightPx = constraints.maxHeight.toFloat()
+        val screenHeightPx = constraints.maxHeight
         val isMacTarget = remember(state.deviceOs) { ScancodeMapper.isMacOsTarget(state.deviceOs) }
-        var virtualKbdDockedTop by remember { mutableStateOf(false) }
-        var virtualKbdOffsetX by remember { mutableFloatStateOf(0f) }
-        var virtualKbdOffsetY by remember { mutableFloatStateOf(0f) }
+        val systemTyping = keyboardMode == RemoteKeyboardMode.SystemIme && !state.watchOnly
+        val typingView = remember(state.targetId) { DesktopTypingViewport() }
+        val smallPosition = remember(state.targetId, isPortrait) { FloatingKeyboardPosition() }
+        var showShortcuts by remember(systemTyping) { mutableStateOf(false) }
+        var shortcutSize by remember(showShortcuts) { mutableStateOf(IntSize.Zero) }
 
     val streamW = state.displayConfig?.width ?: state.negotiated?.width ?: 1920
     val streamH = state.displayConfig?.height ?: state.negotiated?.height ?: 1080
@@ -233,11 +237,6 @@ fun DesktopSessionScreen(
         stageRef?.resetZoom()
         zoomScale = 1f
     }
-    LaunchedEffect(isPortrait, virtualKbdDockedTop, keyboardMode) {
-        virtualKbdOffsetX = 0f
-        virtualKbdOffsetY = 0f
-    }
-
     // Idle dimming for the edge-snapped micro-pill (when sidebars are hidden)
     var lastPillTouchMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var pillDimmed by remember { mutableStateOf(false) }
@@ -294,6 +293,7 @@ fun DesktopSessionScreen(
     ) {
         when {
             drawerOpen -> viewModel.setDrawerOpen(false)
+            keyboardBarVisible -> viewModel.setKeyboardMode(RemoteKeyboardMode.Hidden)
             modes.active != null || dragLocked -> releaseMouse()
             showFirstFrameOverlay -> leaveSession()
             state.status is SessionStatus.Streaming -> disconnectConfirm = true
@@ -316,11 +316,28 @@ fun DesktopSessionScreen(
         viewModel.setDrawerOpen(true)
     }
 
-    LaunchedEffect(keyboardMode) {
-        when (keyboardMode) {
-            RemoteKeyboardMode.SystemIme -> imeBridgeRef?.showSoftKeyboard()
-            RemoteKeyboardMode.Hidden, RemoteKeyboardMode.VirtualFull -> imeBridgeRef?.hideSoftKeyboard()
+    val imeHeight = WindowInsets.ime.getBottom(LocalDensity.current)
+    var imeWasShown by remember(systemTyping) { mutableStateOf(false) }
+    LaunchedEffect(systemTyping, imeBridgeRef) {
+        if (systemTyping) {
+            releaseMouse()
+            typingView.begin()
+            imeBridgeRef?.showSoftKeyboard()
+        } else {
+            imeBridgeRef?.hideSoftKeyboard()
         }
+    }
+    LaunchedEffect(systemTyping, imeHeight > 0, isPortrait) {
+        if (!systemTyping) return@LaunchedEffect
+        if (imeHeight > 0) imeWasShown = true
+        else if (imeWasShown) {
+            // Ignore a transient zero inset during orientation and IME transitions.
+            delay(220)
+            viewModel.setKeyboardMode(RemoteKeyboardMode.Hidden)
+        }
+    }
+    LaunchedEffect(keyboardMode) {
+        if (keyboardMode == RemoteKeyboardMode.Hidden) viewModel.releaseAllModifiers()
     }
 
     fun toggleKeyboardAndIme() {
@@ -380,7 +397,7 @@ fun DesktopSessionScreen(
         )
 
         var barsHidden by remember(isPortrait, sidebarConfig, state.targetId) { mutableStateOf(false) }
-        val isLandscapeSidebars = !isPortrait && sidebarConfig.showLandscapeSidebars && !barsHidden
+        val isLandscapeSidebars = !isPortrait && sidebarConfig.showLandscapeSidebars && !barsHidden && !keyboardBarVisible
         val isLandscapeFullscreen = !isPortrait && !isLandscapeSidebars
         var touching by remember { mutableStateOf(false) }
         val canHide = isLandscapeSidebars && sidebarConfig.autoHideSidebars &&
@@ -396,6 +413,17 @@ fun DesktopSessionScreen(
         val density = LocalDensity.current
         val portraitTopInsetPx = WindowInsets.displayCutout.union(WindowInsets.statusBars).getTop(density)
         val portraitBottomInsetPx = WindowInsets.navigationBars.getBottom(density)
+
+        val clearHeight = if (systemTyping) {
+            screenHeightPx - maxOf(imeHeight, WindowInsets.navigationBars.getBottom(density)) -
+                shortcutSize.height - (if (isPortrait) portraitTopInsetPx else 0)
+        } else screenHeightPx
+        fun sendButton(button: Int, down: Boolean) {
+            if (button == 0 && !down) {
+                overlayTouchRef?.currentNormalized()?.let { typingView.clicked(it.second) }
+            }
+            Core.sendMouseButton(button, down)
+        }
 
         // Single persistent stage slot: orientation, split-trackpad, and sidebar toggles only
         // resize/reposition NativeVideoStageView without detaching or recreating SurfaceView.
@@ -419,6 +447,8 @@ fun DesktopSessionScreen(
             content = {
                 Box(modifier = Modifier.layoutId("stage")) {
                     VideoAndCursorAndroidView(
+                        modifier = Modifier.fillMaxSize().desktopKeyboardViewport(typingView, stageRef, clearHeight),
+                        onButton = ::sendButton,
                         onStageCreated = { stg ->
                             stg.onZoomChanged = { zoomScale = it }
                             stageRef = stg
@@ -438,7 +468,7 @@ fun DesktopSessionScreen(
                         }
                     }
 
-                    SessionKeyMappingOverlay(
+                    if (!keyboardBarVisible) SessionKeyMappingOverlay(
                         keymapState = keymapState,
                         editing = keymapEditing,
                         onExecuteQuickAction = ::handleQuickAction,
@@ -477,14 +507,14 @@ fun DesktopSessionScreen(
                                     accentColor = if (rightClickModHeld) Color(0xFF4C8DFF) else Color(0xFF34C759),
                                 )
                             }
-                            if (zoomScale > 1.02f) {
+                            if (zoomScale > 1.02f && !keyboardBarVisible) {
                                 ZoomBadge(
                                     zoomScale = zoomScale,
                                     onReset = { handleQuickAction(QuickActionKind.ResetZoom) },
                                 )
                             }
                         }
-                        if (prefs.showHud && state.negotiated != null) {
+                        if (!keyboardBarVisible && prefs.showHud && state.negotiated != null) {
                             BoxWithConstraints(Modifier.padding(start = 6.dp)) {
                                 LiveMiniHudBadge(
                                     hudFlow = viewModel.hud,
@@ -598,7 +628,7 @@ fun DesktopSessionScreen(
                                                 Core.sendMouseMove(nx, ny)
                                                 overlayTouchRef?.syncNormalizedPosition(nx, ny)
                                             },
-                                            onButton = { btn, pressed -> Core.sendMouseButton(btn, pressed) },
+                                            onButton = ::sendButton,
                                             onWheel = { delta, horiz -> Core.sendMouseWheel(delta, horiz) },
                                         ).also { bottomTrackpadRef = it }
                                     },
@@ -745,9 +775,9 @@ fun DesktopSessionScreen(
             }
         }
 
-        if (barsHidden) {
+        if (barsHidden && !keyboardBarVisible) {
             SidebarRevealHandles { barsHidden = false }
-        } else if (isLandscapeFullscreen) {
+        } else if (isLandscapeFullscreen && !keyboardBarVisible) {
             EdgeSnappedMicroPill(
                 alpha = pillAlpha,
                 keyboardActive = keyboardBarVisible,
@@ -768,81 +798,57 @@ fun DesktopSessionScreen(
             )
         }
 
-        // Pinned-Anchor Floating System IME Extended Bar (lifts cleanly above IME)
-        AnimatedVisibility(
-            visible = keyboardMode == RemoteKeyboardMode.SystemIme && !state.watchOnly,
-            enter = fadeIn() + slideInVertically { it / 2 },
-            exit = fadeOut() + slideOutVertically { it / 2 },
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .imePadding()
-                .then(if (isPortrait) Modifier.navigationBarsPadding() else Modifier)
-                .padding(bottom = 4.dp),
-        ) {
-            SessionKeyboardBar(
-                isPortrait = isPortrait,
-                isTablet = isTabletDevice,
-                isMacHost = isMacTarget,
-                stickyMods = stickyMods,
-                onToggleMod = viewModel::toggleStickyModifier,
-                onTapKey = { sc, modBit, modSc -> viewModel.tapKey(sc, modBit, modSc) },
-                onShowIme = { imeBridgeRef?.showSoftKeyboard() },
-                onSwitchToVirtual = { viewModel.setKeyboardMode(RemoteKeyboardMode.VirtualFull) },
-                onPushClipboard = { viewModel.pushPhoneClipboard() },
+        if (systemTyping) {
+            DesktopImeTools(
+                viewport = typingView,
+                expanded = showShortcuts,
+                sticky = stickyMods != 0,
+                onToggle = { showShortcuts = !showShortcuts },
+                onSmallKeyboard = { viewModel.setKeyboardMode(RemoteKeyboardMode.VirtualFull) },
                 onClose = { viewModel.setKeyboardMode(RemoteKeyboardMode.Hidden) },
-            )
+            ) {
+                SessionKeyboardBar(
+                    isPortrait = isPortrait,
+                    isTablet = isTabletDevice,
+                    isMacHost = isMacTarget,
+                    stickyMods = stickyMods,
+                    onToggleMod = viewModel::toggleStickyModifier,
+                    onTapKey = { sc, modBit, modSc -> viewModel.tapKey(sc, modBit, modSc) },
+                    onShowIme = { imeBridgeRef?.showSoftKeyboard() },
+                    onSwitchToVirtual = { viewModel.setKeyboardMode(RemoteKeyboardMode.VirtualFull) },
+                    onPushClipboard = { viewModel.pushPhoneClipboard() },
+                    onClose = { showShortcuts = false },
+                    modifier = Modifier.onSizeChanged { shortcutSize = it },
+                )
+            }
         }
 
-        // UU-Remote Style Built-In Full Virtual Keyboard (PC/Mac 5-row QWERTY)
-        AnimatedVisibility(
-            visible = keyboardMode == RemoteKeyboardMode.VirtualFull && !state.watchOnly,
-            enter = fadeIn() + slideInVertically { if (virtualKbdDockedTop) -it / 2 else it / 2 },
-            exit = fadeOut() + slideOutVertically { if (virtualKbdDockedTop) -it / 2 else it / 2 },
-            modifier = Modifier
-                .align(if (virtualKbdDockedTop) Alignment.TopCenter else Alignment.BottomCenter)
-                .offset { IntOffset(virtualKbdOffsetX.roundToInt(), virtualKbdOffsetY.roundToInt()) },
-        ) {
-            val maxDragY = screenHeightPx * 0.55f
-            val virtualKbdWidthDp = if (isTabletDevice) 780f else 480f
-            val maxDragX = if (isPortrait && !isTabletDevice) {
-                0f
-            } else {
-                ((screenWidthPx - (virtualKbdWidthDp * pxPerDp).coerceAtMost(screenWidthPx)) * 0.5f).coerceAtLeast(0f)
+        if (keyboardMode == RemoteKeyboardMode.VirtualFull && !state.watchOnly) {
+            BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(
+                WindowInsets.displayCutout.union(WindowInsets.systemBars),
+            )) {
+                val area = IntSize(constraints.maxWidth, constraints.maxHeight)
+                var panel by remember { mutableStateOf(IntSize.Zero) }
+                SessionVirtualKeyboard(
+                    isPortrait = isPortrait,
+                    isTablet = isTabletDevice,
+                    isMacHost = isMacTarget,
+                    stickyMods = stickyMods,
+                    dockedTop = smallPosition.nearTop,
+                    onToggleMod = viewModel::toggleStickyModifier,
+                    onPressKey = viewModel::pressVirtualKey,
+                    onRepeatKey = viewModel::repeatVirtualKey,
+                    onReleaseKey = viewModel::releaseVirtualKey,
+                    onTapComboKey = { sc, modBit, modSc -> viewModel.tapKey(sc, modBit, modSc) },
+                    onPushClipboard = { viewModel.pushPhoneClipboard() },
+                    onSwitchToSystemIme = { viewModel.setKeyboardMode(RemoteKeyboardMode.SystemIme) },
+                    onToggleDock = smallPosition::toggleDock,
+                    onDrag = { dx, dy -> smallPosition.drag(dx, dy, area, panel) },
+                    onClose = { viewModel.setKeyboardMode(RemoteKeyboardMode.Hidden) },
+                    modifier = Modifier.onSizeChanged { panel = it }
+                        .offset { smallPosition.offset(area, panel) },
+                )
             }
-            SessionVirtualKeyboard(
-                isPortrait = isPortrait,
-                isTablet = isTabletDevice,
-                isMacHost = isMacTarget,
-                stickyMods = stickyMods,
-                dockedTop = virtualKbdDockedTop,
-                onToggleMod = viewModel::toggleStickyModifier,
-                onPressKey = viewModel::pressVirtualKey,
-                onRepeatKey = viewModel::repeatVirtualKey,
-                onReleaseKey = viewModel::releaseVirtualKey,
-                onTapComboKey = { sc, modBit, modSc -> viewModel.tapKey(sc, modBit, modSc) },
-                onPushClipboard = { viewModel.pushPhoneClipboard() },
-                onSwitchToSystemIme = { viewModel.setKeyboardMode(RemoteKeyboardMode.SystemIme) },
-                onToggleDock = { virtualKbdDockedTop = !virtualKbdDockedTop },
-                onDrag = { dx, dy ->
-                    virtualKbdOffsetX = (virtualKbdOffsetX + dx).coerceIn(-maxDragX, maxDragX)
-                    virtualKbdOffsetY = if (virtualKbdDockedTop) {
-                        (virtualKbdOffsetY + dy).coerceIn(0f, maxDragY)
-                    } else {
-                        (virtualKbdOffsetY + dy).coerceIn(-maxDragY, 0f)
-                    }
-                },
-                onDragEnd = {
-                    val threshold = screenHeightPx * 0.40f
-                    if (!virtualKbdDockedTop && virtualKbdOffsetY < -threshold) {
-                        virtualKbdDockedTop = true
-                        virtualKbdOffsetY = 0f
-                    } else if (virtualKbdDockedTop && virtualKbdOffsetY > threshold) {
-                        virtualKbdDockedTop = false
-                        virtualKbdOffsetY = 0f
-                    }
-                },
-                onClose = { viewModel.setKeyboardMode(RemoteKeyboardMode.Hidden) },
-            )
         }
 
         // 3-Step Interactive Gesture Onboarding Guide
@@ -1349,6 +1355,8 @@ private fun PrecisionTouchLayer.forwardTouch(change: PointerInputChange, action:
 
 @Composable
 private fun VideoAndCursorAndroidView(
+    modifier: Modifier,
+    onButton: (Int, Boolean) -> Unit,
     onStageCreated: (NativeVideoStageView) -> Unit,
     onTouchCreated: (PrecisionTouchLayer) -> Unit,
     onSurfaceReady: (android.view.Surface) -> Unit,
@@ -1358,6 +1366,7 @@ private fun VideoAndCursorAndroidView(
     val latestSurfaceReady by rememberUpdatedState(onSurfaceReady)
     val latestSurfaceLost by rememberUpdatedState(onSurfaceLost)
     val latestSyncedMove by rememberUpdatedState(onSyncedMove)
+    val latestButton by rememberUpdatedState(onButton)
     AndroidView(
         factory = { ctx ->
             var stage: NativeVideoStageView? = null
@@ -1373,14 +1382,14 @@ private fun VideoAndCursorAndroidView(
                 stageProvider = { stage },
                 trackpadOnly = false,
                 onMove = { nx, ny -> latestSyncedMove(nx, ny) },
-                onButton = { btn, pressed -> Core.sendMouseButton(btn, pressed) },
+                onButton = { btn, pressed -> latestButton(btn, pressed) },
                 onWheel = { delta, horiz -> Core.sendMouseWheel(delta, horiz) },
             )
             onTouchCreated(touch)
             container.addView(touch, android.widget.FrameLayout.LayoutParams(-1, -1))
             container
         },
-        modifier = Modifier.fillMaxSize(),
+        modifier = modifier,
     )
 }
 
@@ -1624,16 +1633,13 @@ private fun LiveMiniHudBadge(
     val resolution = hud.effectiveResolutionLabel
     val rtt = hud.rttMs?.takeIf { it.isFinite() && it >= 0 }
     val latency = rtt?.let { "${it.roundToInt()}ms" } ?: "-"
-    val signalColor = when {
-        rtt == null -> SessionPalette.muted
-        rtt >= 150 || hud.lossPct >= 5 -> SessionPalette.dangerText
-        rtt >= 60 || hud.lossPct >= 1 -> SessionPalette.warning
-        else -> SessionPalette.success
-    }
+    val signalColor = linkQuality(rtt, hud.lossPct).color()
+    var badgeHeightPx by remember { mutableIntStateOf(0) }
     val shape = RoundedCornerShape(14.dp)
     Box(modifier = modifier) {
         Row(
             modifier = Modifier
+                .onSizeChanged { badgeHeightPx = it.height }
                 .clip(shape)
                 .background(SessionPalette.chromeElevated.copy(alpha = 0.86f))
                 .border(1.dp, SessionPalette.borderSubtle, shape)
@@ -1650,42 +1656,18 @@ private fun LiveMiniHudBadge(
                 HudLine(" · $transport", modifier = Modifier.weight(1f, fill = false))
             }
         }
-        DropdownMenu(expanded = showDetails, onDismissRequest = { showDetails = false }) {
-            Column(
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Text(stringResource(R.string.session_connection_details), fontWeight = FontWeight.SemiBold)
-                Text("${hud.fps.roundToInt()} fps · $latency · $transport")
-                TextButton(onClick = {
-                    showDetails = false
-                    onClick()
-                }) { Text(stringResource(R.string.cp_tab_display)) }
-                if (resolution.isNotBlank()) Text(resolution)
-                negotiated?.localIp?.let { Text(stringResource(R.string.session_local_ip, it)) }
-                negotiated?.remoteIp?.let { Text(stringResource(R.string.session_peer_ip, it)) }
-                networkDiagnostics?.let { diag ->
-                    val selfNat = NetworkDiagnosticsFormatter.natSummary(diag.selfNatType, diag.selfNatPortDelta, diag.selfNatFiltering)
-                    val peerNat = NetworkDiagnosticsFormatter.natSummary(diag.peerNatType, diag.peerNatPortDelta, diag.peerNatFiltering)
-                    val direct = NetworkDiagnosticsFormatter.directSummary(diag)
-                    Text(stringResource(R.string.session_self_nat, selfNat))
-                    Text(stringResource(R.string.session_peer_nat, peerNat))
-                    Text(stringResource(R.string.session_direct_diag, direct.text))
-                    if (direct.detail.isNotBlank() && direct.detail != direct.text) {
-                        Text(
-                            direct.detail,
-                            modifier = Modifier.widthIn(max = 320.dp),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-                displayConfig?.captureBackend?.let { Text(stringResource(R.string.session_capture_backend, it)) }
-                displayConfig?.encoderHardware?.let { hardware ->
-                    Text(stringResource(if (hardware) R.string.session_hw_encode else R.string.session_sw_encode))
-                }
-                Text(codecAndDecode)
-            }
+        if (showDetails) {
+            ConnectionDetailsPopup(
+                anchorHeight = with(LocalDensity.current) { badgeHeightPx.toDp() },
+                hud = hud,
+                transport = transport,
+                negotiated = negotiated,
+                displayConfig = displayConfig,
+                networkDiagnostics = networkDiagnostics,
+                codecAndDecode = codecAndDecode,
+                onOpenQualitySettings = onClick,
+                onDismiss = { showDetails = false },
+            )
         }
     }
 }

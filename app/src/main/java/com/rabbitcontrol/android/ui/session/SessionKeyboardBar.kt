@@ -5,6 +5,13 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -20,6 +27,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.KeyboardHide
+import androidx.compose.material.icons.rounded.UnfoldMore
+import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -27,6 +37,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -260,5 +274,73 @@ fun SessionKeyChip(
             fontWeight = FontWeight.Medium,
             maxLines = 1,
         )
+    }
+}
+
+/** Keep the typing area clear. The full shortcut strip is only shown on request. */
+@Composable
+internal fun DesktopImeTools(
+    viewport: DesktopTypingViewport,
+    expanded: Boolean,
+    sticky: Boolean,
+    onToggle: () -> Unit,
+    onSmallKeyboard: () -> Unit,
+    onClose: () -> Unit,
+    bar: @Composable () -> Unit,
+) {
+    Column(
+        Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        BoxWithConstraints(Modifier.fillMaxWidth().weight(1f).padding(horizontal = 5.dp)) {
+            val short = maxHeight < 92.dp
+            val panel = Modifier.clip(RoundedCornerShape(15.dp))
+                .background(SessionPalette.chromeElevated.copy(alpha = .91f))
+                .border(1.dp, SessionPalette.borderSubtle, RoundedCornerShape(15.dp))
+            val moveLabel = stringResource(R.string.kbd_pan_view)
+            val move: @Composable () -> Unit = {
+                Box(
+                    Modifier.size(42.dp).semantics { contentDescription = moveLabel }
+                        .pointerInput(viewport) {
+                            detectVerticalDragGestures { change, dy ->
+                                change.consume()
+                                viewport.drag(dy)
+                            }
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Rounded.UnfoldMore, null, tint = SessionPalette.text)
+                }
+            }
+            val left: @Composable () -> Unit = {
+                TypingTool(Icons.Rounded.Keyboard, R.string.kbd_small, true, !short, onSmallKeyboard)
+                TypingTool(Icons.Rounded.MoreHoriz, R.string.wm_shortcuts, expanded || sticky, !short, onToggle)
+            }
+            val right: @Composable () -> Unit = {
+                move()
+                TypingTool(Icons.Rounded.KeyboardHide, R.string.kbd_cd_collapse, false, false, onClose)
+            }
+            if (short) {
+                Row(Modifier.align(Alignment.CenterStart).then(panel)) { left() }
+                Row(Modifier.align(Alignment.CenterEnd).then(panel)) { right() }
+            } else {
+                Column(Modifier.align(Alignment.CenterStart).then(panel)) { left() }
+                Column(Modifier.align(Alignment.CenterEnd).then(panel)) { right() }
+            }
+        }
+        if (expanded) bar()
+    }
+}
+
+@Composable
+private fun TypingTool(icon: ImageVector, label: Int, active: Boolean, caption: Boolean, onClick: () -> Unit) {
+    val color = if (active) SessionPalette.accentText else SessionPalette.text
+    val title = stringResource(label)
+    Column(
+        modifier = Modifier.size(if (caption) 45.dp else 42.dp).clickable(onClick = onClick),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
+    ) {
+        Icon(icon, if (caption) null else title, Modifier.size(21.dp), tint = color)
+        if (caption) Text(title, fontSize = 10.sp, lineHeight = 13.sp, color = color, maxLines = 1)
     }
 }

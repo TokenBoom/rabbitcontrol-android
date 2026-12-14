@@ -20,6 +20,7 @@ import com.rabbitcontrol.android.core.nativebridge.UpnpStatusModel
 import com.rabbitcontrol.android.core.nativebridge.UserProfile
 import com.rabbitcontrol.android.core.nativebridge.parseDeviceCertStatus
 import com.rabbitcontrol.android.core.nativebridge.parseUpnpStatusPayload
+import com.rabbitcontrol.android.core.nativebridge.sortedForDisplay
 import com.rabbitcontrol.android.session.Core
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -797,8 +798,9 @@ class AccountRepository(
             "RC_DIAG",
             "refreshDevices got ${raw.length()} items inSession=${list.filter { it.busy }.map { "${it.id}<-${it.activeControllerIds}" }}",
         )
-        _devices.value = list
-        list
+        val sorted = list.sortedForDisplay()
+        _devices.value = sorted
+        sorted
     }
 
     suspend fun requestWol(deviceId: String): Result<String> = withContext(Dispatchers.IO) {
@@ -868,7 +870,7 @@ class AccountRepository(
             } else {
                 d
             }
-        }
+        }.sortedForDisplay()
         resultDevice ?: RemoteDevice(
             id = deviceId,
             name = updatedName,

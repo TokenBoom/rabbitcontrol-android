@@ -14,6 +14,7 @@ enum class DeviceToolKind(
     @StringRes val labelRes: Int,
     private val defaultLabel: String,
 ) {
+    AppWindows("app_windows", R.string.tool_app_windows, "应用窗口"),
     FileTransfer("file_transfer", R.string.tool_file_transfer, "文件传输"),
     WatchMode("watch", R.string.tool_watch_mode, "观看模式"),
     Terminal("terminal", R.string.tool_terminal, "终端"),
@@ -22,6 +23,10 @@ enum class DeviceToolKind(
     val label: String
         get() = AppStrings.get(labelRes, defaultLabel)
 }
+
+/** App windows needs a macOS host (single-app window mode); other tools work on every host. */
+fun DeviceToolKind.isAvailableFor(os: String): Boolean =
+    this != DeviceToolKind.AppWindows || os.contains("mac", ignoreCase = true) || os.contains("darwin", ignoreCase = true)
 
 class ToolOrderStore(context: Context) {
     private val prefs = context.getSharedPreferences("rabbitcontrol_tool_order", Context.MODE_PRIVATE)
@@ -51,6 +56,7 @@ class ToolOrderStore(context: Context) {
     companion object {
         private const val KEY_ORDER = "order_v1"
         val DEFAULT_ORDER = listOf(
+            DeviceToolKind.AppWindows,
             DeviceToolKind.FileTransfer,
             DeviceToolKind.WatchMode,
             DeviceToolKind.Terminal,
