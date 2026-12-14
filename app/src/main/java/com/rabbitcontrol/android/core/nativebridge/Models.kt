@@ -5,6 +5,8 @@ import com.rabbitcontrol.android.R
 import com.rabbitcontrol.android.core.i18n.AppStrings
 import org.json.JSONArray
 import org.json.JSONObject
+import java.text.Collator
+import java.util.Locale
 
 @Immutable
 data class ServerConfigModel(
@@ -74,6 +76,15 @@ data class RemoteDevice(
     val canWakeOnLan: Boolean
         get() = !online && !disabled && wolCapable
 }
+
+private val deviceNameCollator: Collator = Collator.getInstance(Locale.CHINA).apply { strength = Collator.SECONDARY }
+
+/**
+ * Stable display order for the device list (the server returns devices in arbitrary order):
+ * by name with locale-aware collation (pinyin for Chinese, case-insensitive), then by device ID.
+ */
+fun List<RemoteDevice>.sortedForDisplay(): List<RemoteDevice> =
+    sortedWith(compareBy<RemoteDevice, String>(deviceNameCollator) { it.name.trim() }.thenBy { it.id })
 
 @Immutable
 data class ToolPermissionsModel(
