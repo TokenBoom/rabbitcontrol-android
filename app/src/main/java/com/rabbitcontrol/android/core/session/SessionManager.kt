@@ -19,6 +19,7 @@ import com.rabbitcontrol.android.core.data.WallpaperCache
 import com.rabbitcontrol.android.core.error.RcUiErrorCodec
 import com.rabbitcontrol.android.core.error.RcUiErrorException
 import com.rabbitcontrol.android.core.session.window.WindowModeManager
+import com.rabbitcontrol.android.core.session.window.WindowModeParser
 import com.rabbitcontrol.android.core.i18n.AppStrings
 import com.rabbitcontrol.android.core.i18n.NativeErrorLocalizer
 import com.rabbitcontrol.android.core.nativebridge.DisplayConfigModel
@@ -1170,7 +1171,7 @@ class SessionManager(
                     val raw = Core.pollSessionUpdates(includeMedia)
                     ensureActive()
                     if (raw != null) {
-                        val payload = JSONObject(raw)
+                        val payload = JSONObject(WindowModeParser.quoteBlobIds(raw))
                         payload.optJSONArray("updates")?.let { updates ->
                             for (i in 0 until updates.length()) {
                                 ensureActive()

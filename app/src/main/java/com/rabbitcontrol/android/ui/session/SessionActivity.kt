@@ -94,7 +94,7 @@ class SessionActivity : FragmentActivity() {
             RabbitTheme(darkTheme = true) {
                 Box(modifier = Modifier.fillMaxSize()) {
                     if (windowMode.active) {
-                        WindowModeScreen(viewModel = viewModel, onExitSession = { finish() })
+                        WindowModeScreen(viewModel = viewModel, onExitSession = { finish() }, appLocked = appLock.locked)
                     } else DesktopSessionScreen(
                         viewModel = viewModel,
                         onOpenTool = { kind ->
@@ -171,6 +171,12 @@ class SessionActivity : FragmentActivity() {
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (viewModel.windowModeState.value.active) {
+            if (!appLockStore.state.value.locked && event.keyCode != KeyEvent.KEYCODE_BACK &&
+                event.keyCode != KeyEvent.KEYCODE_VOLUME_UP && event.keyCode != KeyEvent.KEYCODE_VOLUME_DOWN &&
+                viewModel.windowKeyHandler?.invoke(event) == true) return true
+            return super.dispatchKeyEvent(event)
+        }
         val isStreaming = viewModel.sessionState.value.status is SessionStatus.Streaming &&
             !viewModel.isFirstFrameOverlayActive()
         if (isStreaming &&

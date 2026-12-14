@@ -97,7 +97,8 @@ data class WindowNotice(
 
 @Immutable
 data class WindowDropProgress(
-    val blobId: Long,
+    /** Unsigned 64-bit transfer ID as decimal text (controller-initiated IDs set the high bit). */
+    val blobId: String,
     val fileName: String,
     val transferredBytes: Long,
     val totalBytes: Long,
@@ -107,6 +108,21 @@ data class WindowDropProgress(
 
 /** Pure parsing of the `window_*` session update payloads (core v0.2.59+ wire format). */
 internal object WindowModeParser {
+    private val BLOB_ID_NUMBER = Regex("\"(blob_id|blobId)\"\\s*:\\s*(\\d+)")
+    private val UNSIGNED_DECIMAL = Regex("\\d+")
+
+    /**
+     * Quotes `blob_id` / `blobId` integers before org.json parsing: window file-drop IDs are full
+     * u64 values with the high bit set, which Android's org.json silently degrades to `Double`.
+     */
+    fun quoteBlobIds(raw: String): String =
+        if (!raw.contains("blob_id") && !raw.contains("blobId")) raw
+        else BLOB_ID_NUMBER.replace(raw) { "\"${it.groupValues[1]}\":\"${it.groupValues[2]}\"" }
+
+    /** Reads a transfer ID kept exact by [quoteBlobIds]; null when absent or not an unsigned integer. */
+    fun blobId(o: JSONObject, key: String): String? =
+        o.opt(key)?.toString()?.takeIf { UNSIGNED_DECIMAL.matches(it) }
+
     fun caps(data: JSONObject) = WindowModeCaps(
         supportsWindowMode = data.optBoolean("supports_window_mode", false),
         maxWindowStreams = data.optInt("max_window_streams", 0).coerceIn(0, 255),

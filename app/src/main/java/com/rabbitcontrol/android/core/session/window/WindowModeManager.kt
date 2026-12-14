@@ -227,9 +227,11 @@ class WindowModeManager(private val scope: CoroutineScope) {
         if (streamId in 1..255) ctrl(JSONObject().put("kind", "window_request_idr").put("stream_id", streamId).put("reason", 0))
     }
 
-    fun sendText(windowId: Int, text: String) {
-        if (windowId == 0 || text.isEmpty()) return
-        command(JSONObject().put("type", "window_text").put("windowId", windowId).put("text", text))
+    fun sendText(windowId: Int, text: String): Boolean {
+        val state = _state.value
+        if (text.isEmpty() || windowId == 0 || state.focusedWindowId != windowId ||
+            state.focusedWindow?.isVisible != true || state.caps?.supportsUnicodeText != true) return false
+        return command(JSONObject().put("type", "window_text").put("windowId", windowId).put("text", text))
     }
 
     /** Copies [path] into the remote window at its center; returns an error message on failure. */
@@ -237,8 +239,9 @@ class WindowModeManager(private val scope: CoroutineScope) {
         val x = (window.contentWidth / 2).coerceAtLeast(0)
         val y = (window.contentHeight / 2).coerceAtLeast(0)
         return runCatching {
-            val res = JSONObject(Core.startWindowFileDrop(window.windowId, x, y, path, fileName))
-            _state.update { it.copy(drop = WindowDropProgress(res.optLong("blobId"), fileName, 0, 0)) }
+            val res = JSONObject(WindowModeParser.quoteBlobIds(Core.startWindowFileDrop(window.windowId, x, y, path, fileName)))
+            val blobId = checkNotNull(WindowModeParser.blobId(res, "blobId")) { "missing blobId" }
+            _state.update { it.copy(drop = WindowDropProgress(blobId, fileName, 0, 0)) }
             null
         }.getOrElse { err ->
             val msg = com.rabbitcontrol.android.core.error.RcUiErrorCodec.fromThrowable(err).message
@@ -246,10 +249,19 @@ class WindowModeManager(private val scope: CoroutineScope) {
         }
     }
 
-    fun cancelDrop() {
-        val drop = _state.value.drop ?: return
-        command(JSONObject().put("type", "window_cancel_file_drop").put("blobId", drop.blobId))
+    /**
+     * Cancels the active file drop (or just dismisses a finished one). Returns a message when the
+     * native side could not confirm the cancellation, e.g. the transfer had already ended.
+     */
+    fun cancelDrop(): String? {
+        val drop = _state.value.drop ?: return null
         _state.update { it.copy(drop = null) }
+        if (drop.finished) return null
+        val cmd = JSONObject().put("type", "window_cancel_file_drop").put("blobId", java.math.BigInteger(drop.blobId))
+        return runCatching { Core.sendSessionCommand(cmd.toString()) }.exceptionOrNull()?.let { err ->
+            com.rabbitcontrol.android.core.error.RcUiErrorCodec.fromThrowable(err).message
+                .ifBlank { AppStrings.get(R.string.wm_err_drop_cancel_unconfirmed, "未能确认取消，传输可能已结束") }
+        }
     }
 
     fun clearError() = _state.update { it.copy(error = null) }
@@ -273,9 +285,15 @@ class WindowModeManager(private val scope: CoroutineScope) {
         val opened = WindowModeParser.windows(data.optJSONArray("windows"))
         val merged = _state.value.windows.filter { it.appId != appId } + opened.filter { it.appId == appId } +
             opened.filter { it.appId != appId && _state.value.windows.none { w -> w.windowId == it.windowId } }
+        if (opened.none { it.appId == appId && !it.isFloating } && _state.value.tabs.none { it.appId == appId }) {
+            _state.update { it.copy(openingApps = it.openingApps - appId,
+                error = AppStrings.get(R.string.wm_err_open_failed, "无法打开该应用窗口")) }
+            return
+        }
+        if (opened.any { it.appId == appId && !it.isFloating }) {
+            applyWindows(merged, _state.value.topologyRevision)
+        }
         _state.update { it.copy(openingApps = it.openingApps - appId) }
-        applyWindows(merged, _state.value.topologyRevision)
-        opened.firstOrNull { !it.isFloating && it.appId == appId }?.let { focusWindow(it.windowId) }
     }
 
     private fun applyWindows(windows: List<RemoteWindow>, revision: Long) {
@@ -314,7 +332,7 @@ class WindowModeManager(private val scope: CoroutineScope) {
     }
 
     private fun onDropEvent(data: JSONObject) {
-        val blobId = data.optLong("blob_id")
+        val blobId = WindowModeParser.blobId(data, "blob_id") ?: return
         _state.update { st ->
             val cur = st.drop?.takeIf { it.blobId == blobId } ?: WindowDropProgress(blobId, data.optString("filename"), 0, 0)
             val next = when (data.optString("event")) {
@@ -332,9 +350,10 @@ class WindowModeManager(private val scope: CoroutineScope) {
         command(JSONObject().put("type", "window_ctrl").put("msg", msg))
     }
 
-    private fun command(cmd: JSONObject) {
-        runCatching { Core.sendSessionCommand(cmd.toString()) }
+    private fun command(cmd: JSONObject): Boolean {
+        return runCatching { Core.sendSessionCommand(cmd.toString()) }
             .onFailure { Log.w("RC_DIAG", "window mode command failed: ${it.message}") }
+            .isSuccess
     }
 
     private fun nativeAvailable(): Boolean = try {

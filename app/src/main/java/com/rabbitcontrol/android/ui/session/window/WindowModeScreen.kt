@@ -13,10 +13,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -26,33 +23,18 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -72,28 +54,28 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.rabbitcontrol.android.R
 import com.rabbitcontrol.android.core.data.TouchInputMode
 import com.rabbitcontrol.android.core.input.PrecisionTouchLayer
 import com.rabbitcontrol.android.core.input.RemoteInputRouter
-import com.rabbitcontrol.android.core.input.ScancodeMapper
 import com.rabbitcontrol.android.core.session.SessionStatus
 import com.rabbitcontrol.android.core.session.window.RemoteWindow
 import com.rabbitcontrol.android.core.session.window.RemoteWindowState
@@ -109,45 +91,152 @@ import com.rabbitcontrol.android.ui.components.RabbitSwitchRow
 import com.rabbitcontrol.android.ui.components.RabbitTextField
 import com.rabbitcontrol.android.ui.components.RabbitToast
 import com.rabbitcontrol.android.ui.session.SessionViewModel
-import com.rabbitcontrol.android.ui.theme.LocalRabbitPalette
 import com.rabbitcontrol.android.ui.theme.RabbitRadius
 import com.rabbitcontrol.android.ui.theme.SessionPalette
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.io.File
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
- * Phone-first single-app window mode: one remote window fills the stage, a switcher strip lists the
+ * Phone-first single-app window mode: one remote window fills the stage, a switcher dialog lists the
  * shared windows, menus/popovers float over their parent, and the app picker adds more apps.
  */
 @Composable
-fun WindowModeScreen(viewModel: SessionViewModel, onExitSession: () -> Unit) {
+fun WindowModeScreen(viewModel: SessionViewModel, onExitSession: () -> Unit, appLocked: Boolean = false) {
     val wm by viewModel.windowModeState.collectAsStateWithLifecycle()
     val session by viewModel.sessionState.collectAsStateWithLifecycle()
     val prefs by viewModel.prefs.collectAsStateWithLifecycle()
     val hostScreen by viewModel.hostScreenState.collectAsStateWithLifecycle()
     val manager = viewModel.windowMode
     val focused = wm.focusedWindow
-    var pickerOpen by rememberSaveable { mutableStateOf(true) }
-    var showAudio by remember { mutableStateOf(false) }
-    var showKeyboard by remember { mutableStateOf(false) }
-    var showUnlock by remember { mutableStateOf(false) }
-    var confirmExit by remember { mutableStateOf(false) }
-    val connecting = session.status is SessionStatus.Connecting || session.status is SessionStatus.Reconnecting
-    val showPicker = pickerOpen || wm.tabs.isEmpty()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val portrait = LocalConfiguration.current.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT
+    val device = session.targetId
+    val store = remember { context.getSharedPreferences("window_shelf", android.content.Context.MODE_PRIVATE) }
+    var shelf by remember(device) { mutableStateOf(AppShelf.load(store, device)) }
+    fun save(next: AppShelf) {
+        shelf = next
+        next.save(store, device)
+    }
+    var pickerOpen by rememberSaveable(device) { mutableStateOf(true) }
+    var pending by remember(device) { mutableStateOf<String?>(null) }
+    var retry by remember(device) { mutableStateOf<String?>(null) }
+    var showAudio by remember { mutableStateOf(false) }
+    var showUnlock by remember { mutableStateOf(false) }
+    var confirmExit by remember { mutableStateOf(false) }
+    var switcher by remember { mutableStateOf(false) }
+    var filterApp by remember { mutableStateOf<String?>(null) }
+    var more by remember(focused?.windowId) { mutableStateOf(false) }
+    val connecting = session.status is SessionStatus.Connecting || session.status is SessionStatus.Reconnecting
+    val showPicker = pickerOpen || wm.tabs.isEmpty()
+    val editors = remember(device) { mutableMapOf<Int, WindowEditor>() }
+    val views = remember(device) { mutableMapOf<Int, WindowViewport>() }
+    val editor = focused?.let { editors.getOrPut(it.windowId) { WindowEditor() } }
+    val viewport = focused?.let { views.getOrPut(it.windowId) { WindowViewport() } }
+    var resumed by remember { mutableStateOf(false) }
+    val canControl = resumed && !appLocked && session.status is SessionStatus.Streaming &&
+        !session.watchOnly && hostScreen?.locked != true
+    val blocked = showPicker || showAudio || switcher || more || showUnlock || confirmExit
+    val enabled = canControl && focused?.isVisible == true
+    var showKeyboard by remember(focused?.windowId, enabled, blocked) { mutableStateOf(false) }
+    val terminal = focused?.let { isTerminalApp(it.appId) } == true
+    var hidden by remember(focused?.windowId, blocked) { mutableStateOf(false) }
+    val rootView = LocalView.current
+    fun closeKeyboard() {
+        ViewCompat.getWindowInsetsController(rootView)?.hide(WindowInsetsCompat.Type.ime())
+        showKeyboard = false
+    }
+    val live = showKeyboard && editor?.live == true
+    val enterPref = "hideOnEnter:$device:${focused?.appId}"
+    val input = remember(focused?.windowId, enabled, blocked, enterPref, rootView) {
+        if (!enabled || blocked) null else WindowInput(
+            focused.windowId,
+            allowed = {
+                val active = viewModel.sessionState.value
+                val current = manager.state.value
+                resumed && active.status is SessionStatus.Streaming && !active.watchOnly &&
+                    viewModel.hostScreenState.value?.locked != true && current.active &&
+                    current.focusedWindowId == focused.windowId && current.focusedWindow?.isVisible == true
+            },
+            text = manager::sendText,
+            key = RemoteInputRouter::windowKey,
+            onHideKeyboard = {
+                if (showKeyboard) {
+                    hidden = true
+                    closeKeyboard()
+                }
+            },
+        ).apply { hideOnEnter = store.getBoolean(enterPref, false) }
+    }
+    LifecycleResumeEffect(Unit) {
+        resumed = true
+        onPauseOrDispose { resumed = false }
+    }
+    DisposableEffect(input) { onDispose { input?.close() } }
+    DisposableEffect(input, showKeyboard, live) {
+        viewModel.windowKeyHandler = if (input != null && (!showKeyboard || live)) input::dispatch else null
+        onDispose {
+            viewModel.windowKeyHandler = null
+            input?.release()
+        }
+    }
+    LaunchedEffect(wm.windows, session.status) {
+        val ids = wm.tabs.mapTo(mutableSetOf()) { it.windowId }
+        if (session.status is SessionStatus.Ended || session.status is SessionStatus.Error) ids.clear()
+        editors.keys.retainAll(ids)
+        views.keys.retainAll(ids)
+    }
+    fun focus(id: Int) {
+        val tab = manager.state.value.tabs.firstOrNull { it.windowId == id } ?: return
+        input?.release()
+        manager.focusWindow(id)
+        save(shelf.opened(tab.appId))
+        switcher = false
+        pickerOpen = false
+        pending = null
+        manager.clearError()
+    }
+    fun select(appId: String) {
+        if (pending != null || !canControl) return
+        val tabs = manager.state.value.tabs.filter { it.appId == appId }
+        when (tabs.size) {
+            0 -> {
+                retry = appId
+                pending = appId
+                manager.openApp(appId)
+            }
+            1 -> focus(tabs.first().windowId)
+            else -> {
+                filterApp = appId
+                switcher = true
+            }
+        }
+    }
+    LaunchedEffect(pending, wm.openingApps, wm.windows, wm.error, canControl) {
+        if (!canControl) return@LaunchedEffect
+        val id = pending ?: return@LaunchedEffect
+        val current = manager.state.value
+        if (id in current.openingApps) return@LaunchedEffect
+        if (current.error != null) pending = null
+        else if (current.tabs.any { it.appId == id }) {
+            pending = null
+            select(id)
+        }
+    }
+    var touching by remember { mutableStateOf(false) }
+    val autoHide = !portrait && !blocked && !showKeyboard && !touching && !hidden && resumed
+    LaunchedEffect(autoHide, focused?.windowId) {
+        if (autoHide) {
+            delay(6000)
+            hidden = true
+        }
+    }
 
-    LaunchedEffect(wm.tabs.isEmpty()) {
-        if (wm.tabs.isNotEmpty()) pickerOpen = false
-    }
-    DisposableEffect(focused?.windowId) {
-        RemoteInputRouter.windowTarget = focused?.windowId ?: 0
-        onDispose { RemoteInputRouter.windowTarget = 0 }
-    }
     LaunchedEffect(wm.error) {
         val err = wm.error
         if (err != null && !showPicker) {
@@ -156,8 +245,12 @@ fun WindowModeScreen(viewModel: SessionViewModel, onExitSession: () -> Unit) {
         }
     }
 
+    var dropTarget by remember { mutableStateOf<RemoteWindow?>(null) }
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        val target = wm.focusedWindow ?: return@rememberLauncherForActivityResult
+        val target = dropTarget ?: return@rememberLauncherForActivityResult
+        dropTarget = null
+        if (wm.focusedWindowId != target.windowId || session.watchOnly || hostScreen?.locked == true ||
+            session.status !is SessionStatus.Streaming) return@rememberLauncherForActivityResult
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
             val staged = withContext(Dispatchers.IO) { stageForDrop(context, uri) }
@@ -165,6 +258,8 @@ fun WindowModeScreen(viewModel: SessionViewModel, onExitSession: () -> Unit) {
                 RabbitToast.error(context.getString(R.string.wm_err_drop_failed))
                 return@launch
             }
+            if (manager.state.value.focusedWindowId != target.windowId || viewModel.hostScreenState.value?.locked == true ||
+                viewModel.sessionState.value.watchOnly || viewModel.sessionState.value.status !is SessionStatus.Streaming) return@launch
             val err = withContext(Dispatchers.IO) { manager.dropFile(target, staged.first.absolutePath, staged.second) }
             if (err != null) RabbitToast.error(err)
         }
@@ -177,39 +272,49 @@ fun WindowModeScreen(viewModel: SessionViewModel, onExitSession: () -> Unit) {
 
     BackHandler {
         when {
-            showKeyboard -> showKeyboard = false
-            pickerOpen && wm.tabs.isNotEmpty() -> pickerOpen = false
+            showKeyboard -> closeKeyboard()
+            pickerOpen && wm.tabs.isNotEmpty() -> { pending = null; pickerOpen = false }
             else -> confirmExit = true
         }
     }
 
-    Box(modifier = Modifier.fillMaxSize().background(SessionPalette.canvas)) {
-        Column(modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
-            if (wm.tabs.isNotEmpty()) {
-                WindowSwitcherBar(
-                    state = wm,
-                    onOpenPicker = { pickerOpen = true },
-                    onFocus = manager::focusWindow,
-                    onCloseWindow = manager::closeWindow,
-                    onCloseApp = { manager.closeApp(it) },
-                    menu = { dismiss ->
-                        WindowMoreMenuItems(
-                            state = wm,
-                            focused = focused,
-                            onDismiss = dismiss,
-                            onFitToPhone = { stageW, stageH -> focused?.let { fitWindowToStage(manager, it, stageW, stageH) } },
-                            onKeyboard = { showKeyboard = true },
-                            onSendFile = { filePicker.launch(arrayOf("*/*")) },
-                            onAudio = { showAudio = true },
-                            onRescue = { manager.setDisplayScheme(WindowDisplayScheme.PhysicalScreen, rescueToMain = true) },
-                            onEnterDesktop = ::enterDesktop,
-                            onDisconnect = { confirmExit = true },
-                        )
-                    },
-                )
+    val controls: @Composable () -> Unit = {
+        WindowControls(
+            state = wm, portrait = portrait, collapsed = hidden, enabled = enabled,
+            restore = viewport?.original != null, touchMode = prefs.touchMode, more = more,
+            onMore = { more = it }, onReveal = { hidden = false }, onApps = { pickerOpen = true },
+            onSwitch = { filterApp = null; switcher = true },
+            onKeyboard = { viewport?.beginTyping(terminal); showKeyboard = true },
+            onFit = {
+                if (focused != null && viewport != null && enabled) {
+                    val old = viewport.original
+                    if (old != null) {
+                        manager.resizeWindow(focused.windowId, old.width, old.height)
+                        viewport.original = null
+                    } else if (focused.relW > 0 && focused.relH > 0 && viewport.full != IntSize.Zero) {
+                        viewport.original = IntSize(focused.relW, focused.relH)
+                        fitWindowToStage(manager, focused, viewport.full.width, viewport.full.height)
+                    }
+                }
+            },
+            onTouch = viewModel::setTouchMode,
+            onSendFile = { dropTarget = focused; filePicker.launch(arrayOf("*/*")) },
+            onSettings = { showAudio = true },
+            onRescue = { manager.setDisplayScheme(WindowDisplayScheme.PhysicalScreen, rescueToMain = true) },
+            onDesktop = ::enterDesktop, onDisconnect = { confirmExit = true },
+        )
+    }
+
+    Box(Modifier.fillMaxSize().background(SessionPalette.canvas).pointerInput(Unit) {
+        try {
+            awaitPointerEventScope {
+                while (true) touching = awaitPointerEvent(PointerEventPass.Initial).changes.any { it.pressed }
             }
+        } finally { touching = false }
+    }) {
+        Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                if (focused != null && !showPicker) {
+                if (focused != null && viewport != null && !showPicker) {
                     key(focused.windowId) {
                         WindowStage(
                             window = focused,
@@ -217,7 +322,9 @@ fun WindowModeScreen(viewModel: SessionViewModel, onExitSession: () -> Unit) {
                             touchMode = prefs.touchMode,
                             sensitivity = prefs.pointerSensitivity,
                             naturalScroll = prefs.naturalScroll,
-                            watchOnly = session.watchOnly,
+                            watchOnly = !enabled || blocked,
+                            typing = showKeyboard,
+                            viewport = viewport,
                         )
                     }
                     if (focused.state != RemoteWindowState.Normal) {
@@ -234,23 +341,23 @@ fun WindowModeScreen(viewModel: SessionViewModel, onExitSession: () -> Unit) {
                         state = wm,
                         deviceName = session.deviceName,
                         connecting = connecting,
-                        onOpenApp = { app ->
-                            val existing = wm.tabs.firstOrNull { it.appId == app.appId }
-                            if (existing != null) {
-                                manager.focusWindow(existing.windowId)
-                                pickerOpen = false
-                            } else {
-                                manager.openApp(app.appId)
-                            }
+                        shelf = shelf,
+                        onPin = { id ->
+                            save(shelf.toggle(id))
+                            RabbitToast.info(context.getString(if (id in shelf.pinned) R.string.wm_pin else R.string.wm_unpin))
                         },
-                        onCloseApp = { manager.closeApp(it.appId) },
+                        onOpenApp = { select(it.appId) },
+                        canOpen = canControl && pending == null,
                         onRefresh = manager::listApps,
-                        onDisplayScheme = { manager.setDisplayScheme(it) },
-                        onAudioSettings = { showAudio = true },
+                        onRetry = { retry?.let { select(it) } ?: manager.listApps() },
+                        onSettings = { showAudio = true },
                         onEnterDesktop = ::enterDesktop,
-                        onClose = { if (wm.tabs.isNotEmpty()) pickerOpen = false else confirmExit = true },
+                        onClose = {
+                            pending = null
+                            if (wm.tabs.isNotEmpty()) pickerOpen = false else confirmExit = true
+                        },
                     )
-                }
+                } else if (!portrait && !showKeyboard) controls()
                 val notice = wm.notice
                 androidx.compose.animation.AnimatedVisibility(
                     visible = notice != null,
@@ -266,8 +373,7 @@ fun WindowModeScreen(viewModel: SessionViewModel, onExitSession: () -> Unit) {
                             onClick = {
                                 val target = notice.windowId?.takeIf { id -> wm.tabs.any { it.windowId == id } }
                                     ?: wm.tabs.firstOrNull { it.appId == notice.appId }?.windowId
-                                target?.let(manager::focusWindow)
-                                pickerOpen = false
+                                target?.let(::focus)
                                 manager.dismissNotice()
                             },
                         )
@@ -285,27 +391,38 @@ fun WindowModeScreen(viewModel: SessionViewModel, onExitSession: () -> Unit) {
                         progress = if (drop.totalBytes > 0) drop.transferredBytes.toFloat() / drop.totalBytes else null,
                         finished = drop.finished,
                         error = drop.error,
-                        onCancel = manager::cancelDrop,
+                        onCancel = { manager.cancelDrop()?.let(RabbitToast::info) },
                         modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 64.dp),
                     )
                 }
             }
-            AnimatedVisibility(visible = showKeyboard && focused != null) {
-                WindowKeyboardBar(
-                    viewModel = viewModel,
-                    unicode = wm.caps?.supportsUnicodeText == true,
-                    windowId = focused?.windowId ?: 0,
-                    onText = { text -> focused?.let { manager.sendText(it.windowId, text) } },
-                    onClose = { showKeyboard = false },
-                )
+            if (!showPicker && portrait && !showKeyboard) controls()
+            if (showKeyboard && editor != null && input != null) {
+                key(input) {
+                    WindowKeyboard(
+                        editor, input, wm.caps?.supportsUnicodeText == true, terminal,
+                        onHideOnEnterChange = { enabled ->
+                            input.hideOnEnter = enabled
+                            store.edit().putBoolean(enterPref, enabled).apply()
+                        },
+                        onClose = ::closeKeyboard,
+                    )
+                }
             }
         }
     }
 
+    if (switcher) WindowSwitcher(
+        state = wm, appId = filterApp, canControl = canControl, onDismiss = { switcher = false },
+        onFocus = ::focus, onClose = manager::closeWindow, onStop = { manager.closeApp(it) },
+    )
     if (showAudio) {
         AudioSettingsDialog(
             state = wm,
-            onApply = { enabled, mute, mode -> manager.setAudio(enabled, mute, mode) },
+            onApply = { enabled, mute, mode, scheme ->
+                if (scheme != wm.displayScheme && canControl) manager.setDisplayScheme(scheme)
+                if (wm.caps?.supportsAppAudio == true) manager.setAudio(enabled, mute, mode)
+            },
             onDismiss = { showAudio = false },
         )
     }
@@ -342,7 +459,7 @@ private fun fitWindowToStage(manager: WindowModeManager, window: RemoteWindow, s
         RabbitToast.info(com.rabbitcontrol.android.core.i18n.AppStrings.get(R.string.wm_not_resizable, "该窗口不支持调整大小"))
         return
     }
-    val area = (window.relW.coerceAtLeast(1) * window.relH.coerceAtLeast(1)).toDouble()
+    val area = window.relW.coerceAtLeast(1).toDouble() * window.relH.coerceAtLeast(1)
     val ratio = stageW.toDouble() / stageH.toDouble()
     val h = sqrt(area / ratio)
     val w = h * ratio
@@ -360,8 +477,6 @@ private fun stageForDrop(context: android.content.Context, uri: Uri): Pair<File,
     out to name
 }.getOrNull()
 
-private var lastStageSize = 0 to 0
-
 @Composable
 private fun WindowStage(
     window: RemoteWindow,
@@ -370,6 +485,8 @@ private fun WindowStage(
     sensitivity: Float,
     naturalScroll: Boolean,
     watchOnly: Boolean,
+    typing: Boolean,
+    viewport: WindowViewport,
 ) {
     var stage by remember { mutableStateOf<NativeVideoStageView?>(null) }
     var layoutTick by remember { mutableIntStateOf(0) }
@@ -397,12 +514,15 @@ private fun WindowStage(
     }
     DisposableEffect(Unit) {
         onDispose {
+            stage?.let {
+                viewport.zoom = it.zoomScale
+                viewport.panX = it.panX
+                viewport.panY = it.panY
+            }
             if (attachedStream != 0) runCatching { Core.attachWindowSurface(attachedStream, null) }
         }
     }
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val density = LocalDensity.current
-        lastStageSize = with(density) { maxWidth.toPx().roundToInt() to maxHeight.toPx().roundToInt() }
+    Box(Modifier.fillMaxSize().windowViewport(viewport, typing, stage)) {
         AndroidView(
             factory = { ctx ->
                 lateinit var view: NativeVideoStageView
@@ -416,16 +536,25 @@ private fun WindowStage(
                     },
                 )
                 view.onZoomChanged = { layoutTick++ }
+                view.post { view.setZoomAndPan(viewport.zoom, viewport.panX, viewport.panY) }
                 val wid = window.windowId
                 val touch = PrecisionTouchLayer(
                     context = ctx,
                     stageProvider = { view },
                     trackpadOnly = false,
-                    onMove = { nx, ny -> RemoteInputRouter.windowMove(wid, nx, ny) },
-                    onButton = { btn, pressed -> RemoteInputRouter.windowButton(wid, btn, pressed) },
+                    onMove = { nx, ny ->
+                        viewport.cursor = nx to ny
+                        RemoteInputRouter.windowMove(wid, nx, ny)
+                    },
+                    onButton = { btn, pressed ->
+                        if (pressed && btn == 0) viewport.point = viewport.cursor
+                        RemoteInputRouter.windowButton(wid, btn, pressed)
+                    },
                     onWheel = { delta, horiz -> RemoteInputRouter.windowWheel(wid, delta, horiz) },
                 )
                 touch.tag = TOUCH_TAG
+                touch.directTouchOffset = false
+                touch.syncNormalizedPosition(viewport.cursor.first, viewport.cursor.second)
                 view.addView(touch, android.widget.FrameLayout.LayoutParams(-1, -1))
                 stage = view
                 view
@@ -456,6 +585,22 @@ private fun WindowStage(
                 strokeWidth = 2.dp,
                 modifier = Modifier.align(Alignment.Center).size(28.dp),
             )
+        }
+    }
+    if (typing) {
+        BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.CenterEnd) {
+            val visible = constraints.maxHeight
+            Box(Modifier.width(36.dp).height(76.dp).background(SessionPalette.chrome.copy(alpha = .72f),
+                RoundedCornerShape(14.dp)).pointerInput(stage, visible) {
+                detectVerticalDragGestures { change, dy ->
+                    change.consume()
+                    val (x, y) = viewport.anchor
+                    val anchor = stage?.mapNormalizedToViewPoint(x, y)?.second ?: return@detectVerticalDragGestures
+                    viewport.pan(dy, visible, anchor)
+                }
+            }, contentAlignment = Alignment.Center) {
+                Text("↕", color = SessionPalette.text, fontSize = 21.sp)
+            }
         }
     }
 }
@@ -509,221 +654,19 @@ private fun FloatingWindowLayer(child: RemoteWindow, parent: RemoteWindow, paren
                     onButton = { btn, pressed -> RemoteInputRouter.windowButton(wid, btn, pressed) },
                     onWheel = { delta, horiz -> RemoteInputRouter.windowWheel(wid, delta, horiz) },
                 ).apply {
+                    tag = TOUCH_TAG
+                    directTouchOffset = false
                     inputMode = TouchInputMode.DirectTouch
                     this.watchOnly = watchOnly
                 }
                 view.addView(touch, android.widget.FrameLayout.LayoutParams(-1, -1))
                 view
             },
+            update = { view ->
+                (view.findViewWithTag<android.view.View>(TOUCH_TAG) as? PrecisionTouchLayer)?.watchOnly = watchOnly
+            },
             modifier = Modifier.fillMaxSize(),
         )
-    }
-}
-
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-private fun WindowSwitcherBar(
-    state: WindowModeState,
-    onOpenPicker: () -> Unit,
-    onFocus: (Int) -> Unit,
-    onCloseWindow: (Int) -> Unit,
-    onCloseApp: (String) -> Unit,
-    menu: @Composable (dismiss: () -> Unit) -> Unit,
-) {
-    var menuOpen by remember { mutableStateOf(false) }
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(48.dp)
-            .background(SessionPalette.chrome)
-            .padding(horizontal = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        IconButton(onClick = onOpenPicker, modifier = Modifier.size(44.dp)) {
-            Icon(Icons.Rounded.Apps, stringResource(R.string.wm_title), tint = SessionPalette.text)
-        }
-        LazyRow(
-            modifier = Modifier.weight(1f),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            items(state.tabs, key = { it.windowId }) { tab ->
-                var tabMenu by remember { mutableStateOf(false) }
-                val selected = tab.windowId == state.focusedWindowId
-                val appName = state.apps.firstOrNull { it.appId == tab.appId }?.name ?: tab.appId
-                Box {
-                    Row(
-                        modifier = Modifier
-                            .widthIn(max = 200.dp)
-                            .clip(RoundedCornerShape(RabbitRadius.Md))
-                            .background(if (selected) SessionPalette.surfaceActive else SessionPalette.surface)
-                            .border(1.dp, if (selected) SessionPalette.accent else SessionPalette.border, RoundedCornerShape(RabbitRadius.Md))
-                            .combinedClickable(onClick = { onFocus(tab.windowId) }, onLongClick = { tabMenu = true })
-                            .padding(horizontal = 8.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        AppIcon(state.liveIcons[tab.windowId] ?: state.icons[tab.appId], Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            tab.title.ifBlank { appName },
-                            color = if (tab.state == RemoteWindowState.Normal) SessionPalette.text else SessionPalette.muted,
-                            fontSize = 12.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        if (state.badges.containsKey(tab.appId) && !selected) {
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(SessionPalette.danger))
-                        }
-                    }
-                    DropdownMenu(expanded = tabMenu, onDismissRequest = { tabMenu = false }) {
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.wm_close_window)) },
-                            onClick = { tabMenu = false; onCloseWindow(tab.windowId) },
-                        )
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.wm_stop_sharing_app, appName)) },
-                            onClick = { tabMenu = false; onCloseApp(tab.appId) },
-                        )
-                    }
-                }
-            }
-        }
-        Box {
-            IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(44.dp)) {
-                Icon(Icons.Rounded.MoreVert, stringResource(R.string.wm_more), tint = SessionPalette.text)
-            }
-            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                menu { menuOpen = false }
-            }
-        }
-    }
-}
-
-@Composable
-private fun WindowMoreMenuItems(
-    state: WindowModeState,
-    focused: RemoteWindow?,
-    onDismiss: () -> Unit,
-    onFitToPhone: (Int, Int) -> Unit,
-    onKeyboard: () -> Unit,
-    onSendFile: () -> Unit,
-    onAudio: () -> Unit,
-    onRescue: () -> Unit,
-    onEnterDesktop: () -> Unit,
-    onDisconnect: () -> Unit,
-) {
-    fun item(label: String, enabled: Boolean = true, action: () -> Unit): @Composable () -> Unit = {
-        DropdownMenuItem(text = { Text(label) }, enabled = enabled, onClick = { onDismiss(); action() })
-    }
-    if (focused != null) {
-        item(stringResource(R.string.wm_fit_phone), focused.resizable) { onFitToPhone(lastStageSize.first, lastStageSize.second) }()
-        item(stringResource(R.string.wm_keyboard)) { onKeyboard() }()
-        if (state.caps?.supportsFileDrop == true) item(stringResource(R.string.wm_send_file)) { onSendFile() }()
-    }
-    if (state.caps?.supportsAppAudio == true) item(stringResource(R.string.wm_audio_settings)) { onAudio() }()
-    if (state.displayScheme == WindowDisplayScheme.VirtualDisplay) item(stringResource(R.string.wm_rescue_windows)) { onRescue() }()
-    HorizontalDivider()
-    item(stringResource(R.string.wm_enter_desktop)) { onEnterDesktop() }()
-    item(stringResource(R.string.wm_disconnect)) { onDisconnect() }()
-}
-
-@Composable
-private fun WindowKeyboardBar(
-    viewModel: SessionViewModel,
-    unicode: Boolean,
-    windowId: Int,
-    onText: (String) -> Unit,
-    onClose: () -> Unit,
-) {
-    var buffer by remember { mutableStateOf("") }
-    val focusRequester = remember { FocusRequester() }
-    val keyboard = LocalSoftwareKeyboardController.current
-    LaunchedEffect(windowId) {
-        focusRequester.requestFocus()
-        keyboard?.show()
-    }
-    val gui = ScancodeMapper.MOD_LEFT_GUI
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(SessionPalette.chromeElevated)
-            .imePadding()
-            .navigationBarsPadding()
-            .padding(horizontal = 8.dp, vertical = 6.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            BasicTextField(
-                value = buffer,
-                onValueChange = { next ->
-                    when {
-                        next.length > buffer.length && next.startsWith(buffer) -> {
-                            val added = next.substring(buffer.length)
-                            if (unicode) onText(added) else viewModel.sendAsciiText(added)
-                        }
-                        next.length < buffer.length && buffer.startsWith(next) ->
-                            repeat(buffer.length - next.length) { viewModel.tapKey(ScancodeMapper.SC_BACKSPACE) }
-                    }
-                    buffer = if (next.length > 64) "" else next
-                },
-                textStyle = TextStyle(color = SessionPalette.text, fontSize = 15.sp),
-                cursorBrush = SolidColor(SessionPalette.accent),
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                keyboardActions = KeyboardActions(onSend = {
-                    viewModel.tapKey(ScancodeMapper.SC_ENTER)
-                    buffer = ""
-                }),
-                modifier = Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(RabbitRadius.Md))
-                    .background(SessionPalette.surface)
-                    .padding(horizontal = 12.dp, vertical = 10.dp)
-                    .focusRequester(focusRequester),
-                decorationBox = { inner ->
-                    Box {
-                        if (buffer.isEmpty()) Text(stringResource(R.string.wm_keyboard_hint), color = SessionPalette.muted, fontSize = 14.sp)
-                        inner()
-                    }
-                },
-            )
-            IconButton(onClick = onClose, modifier = Modifier.size(40.dp)) {
-                Icon(Icons.Rounded.Close, stringResource(R.string.common_close), tint = SessionPalette.muted)
-            }
-        }
-        Spacer(modifier = Modifier.height(6.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            listOf(
-                "Esc" to { viewModel.tapKey(ScancodeMapper.SC_ESC) },
-                "Tab" to { viewModel.tapKey(ScancodeMapper.SC_TAB) },
-                "⏎" to { viewModel.tapKey(ScancodeMapper.SC_ENTER) },
-                "⌫" to { viewModel.tapKey(ScancodeMapper.SC_BACKSPACE) },
-                "←" to { viewModel.tapKey(ScancodeMapper.SC_LEFT) },
-                "↑" to { viewModel.tapKey(ScancodeMapper.SC_UP) },
-                "↓" to { viewModel.tapKey(ScancodeMapper.SC_DOWN) },
-                "→" to { viewModel.tapKey(ScancodeMapper.SC_RIGHT) },
-                "⌘C" to { viewModel.sendKeyCombo(0x2E, gui) },
-                "⌘V" to { viewModel.sendKeyCombo(0x2F, gui) },
-                "⌘A" to { viewModel.sendKeyCombo(0x1E, gui) },
-                "⌘Z" to { viewModel.sendKeyCombo(0x2C, gui) },
-                "⌘W" to { viewModel.sendKeyCombo(0x11, gui) },
-            ).forEach { (label, action) ->
-                Text(
-                    label,
-                    color = SessionPalette.text,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(RabbitRadius.Sm))
-                        .background(SessionPalette.surface)
-                        .clickable(onClick = action)
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                )
-            }
-        }
     }
 }
 
@@ -819,23 +762,28 @@ private fun DropProgressBanner(
 @Composable
 private fun AudioSettingsDialog(
     state: WindowModeState,
-    onApply: (Boolean, Boolean, WindowAudioMode) -> Unit,
+    onApply: (Boolean, Boolean, WindowAudioMode, WindowDisplayScheme) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    var scheme by remember { mutableStateOf(state.displayScheme) }
     var enabled by remember { mutableStateOf(state.audioEnabled) }
     var mute by remember { mutableStateOf(state.muteHost) }
     var systemMix by remember { mutableStateOf(state.audioMode == WindowAudioMode.SystemMix) }
     RabbitDialog(
-        title = stringResource(R.string.wm_audio_settings),
+        title = stringResource(R.string.wm_settings),
         confirmLabel = stringResource(R.string.common_confirm),
         dismissLabel = stringResource(R.string.common_cancel),
         darkSessionStyle = true,
         onDismissRequest = onDismiss,
         onConfirm = {
-            onApply(enabled, mute, if (systemMix) WindowAudioMode.SystemMix else WindowAudioMode.SharedAppsOnly)
+            onApply(enabled, mute, if (systemMix) WindowAudioMode.SystemMix else WindowAudioMode.SharedAppsOnly, scheme)
             onDismiss()
         },
     ) {
+        if (state.caps?.supportsVirtualDisplay == true) {
+            SchemeSegment(scheme, { scheme = it }, Modifier.fillMaxWidth())
+        }
+        if (state.caps?.supportsAppAudio != true) return@RabbitDialog
         RabbitSwitchRow(title = stringResource(R.string.wm_audio_play), checked = enabled, onCheckedChange = { enabled = it })
         RabbitSwitchRow(
             title = stringResource(R.string.wm_audio_system_mix),

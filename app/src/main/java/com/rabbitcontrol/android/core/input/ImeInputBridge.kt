@@ -26,6 +26,7 @@ class ImeInputBridge(
     private val onSendAsciiText: (String) -> Unit,
     private val onPushSilentIme: (String) -> Unit,
     private val onSendPasteShortcut: () -> Unit,
+    private val onWindowCommit: ((String) -> Unit)? = null,
 ) : View(context) {
 
     private val handlerMain = Handler(Looper.getMainLooper())
@@ -63,7 +64,10 @@ class ImeInputBridge(
         return object : BaseInputConnection(this, true) {
             override fun getEditable(): Editable = sentinelEditable
 
+            private fun composing() = getComposingSpanStart(sentinelEditable) >= 0
+
             override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                if (onWindowCommit != null) removeComposingSpans(sentinelEditable)
                 if (!text.isNullOrEmpty()) {
                     handleCommittedText(text.toString())
                 }
@@ -78,6 +82,7 @@ class ImeInputBridge(
             }
 
             override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean {
+                if (onWindowCommit != null && composing()) return super.deleteSurroundingText(beforeLength, afterLength)
                 if (beforeLength > 0) {
                     repeat(beforeLength.coerceAtMost(8)) {
                         onTapScancode(ScancodeMapper.SC_BACKSPACE)
@@ -88,6 +93,7 @@ class ImeInputBridge(
             }
 
             override fun deleteSurroundingTextInCodePoints(beforeLength: Int, afterLength: Int): Boolean {
+                if (onWindowCommit != null && composing()) return super.deleteSurroundingTextInCodePoints(beforeLength, afterLength)
                 if (beforeLength > 0) {
                     repeat(beforeLength.coerceAtMost(8)) {
                         onTapScancode(ScancodeMapper.SC_BACKSPACE)
@@ -104,12 +110,14 @@ class ImeInputBridge(
             }
 
             override fun sendKeyEvent(event: KeyEvent): Boolean {
+                if (onWindowCommit != null && composing() && event.keyCode == KeyEvent.KEYCODE_DEL) return true
                 return dispatchRemoteKeyEvent(event) || super.sendKeyEvent(event)
             }
         }
     }
 
     private fun handleCommittedText(text: String) {
+        onWindowCommit?.let { it(text); return }
         val isPureAscii = text.all { it == '\n' || it == '\r' || it == '\t' || it.code in 0x20..0x7E }
         if (isPureAscii && text.length <= 64) {
             onSendAsciiText(text)

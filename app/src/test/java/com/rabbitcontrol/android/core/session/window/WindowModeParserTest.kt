@@ -100,4 +100,27 @@ class WindowModeParserTest {
         assertEquals(setOf("b", "a"), st.openAppIds)
         assertEquals(2, st.focusedWindow?.windowId)
     }
+
+    @Test
+    fun keepsU64BlobIdsExactThroughJsonParsing() {
+        val raw = """{"updates":[{"kind":"window_drop_event","data":{"event":"progress","blob_id":9223372036854775809,"transferred_bytes":10}}]}"""
+        val data = JSONObject(WindowModeParser.quoteBlobIds(raw))
+            .getJSONArray("updates").getJSONObject(0).getJSONObject("data")
+        assertEquals("9223372036854775809", WindowModeParser.blobId(data, "blob_id"))
+        assertEquals(10L, data.optLong("transferred_bytes"))
+
+        val started = JSONObject(WindowModeParser.quoteBlobIds("""{"blobId": 18446744073709551615}"""))
+        assertEquals("18446744073709551615", WindowModeParser.blobId(started, "blobId"))
+
+        val untouched = """{"running":true,"updates":[{"kind":"hud"}]}"""
+        assertEquals(untouched, WindowModeParser.quoteBlobIds(untouched))
+        assertNull(WindowModeParser.blobId(JSONObject("""{"blobId":"-1"}"""), "blobId"))
+        assertNull(WindowModeParser.blobId(JSONObject("{}"), "blobId"))
+    }
+
+    @Test
+    fun cancelCommandSerializesFullUnsignedBlobId() {
+        val cmd = JSONObject().put("type", "window_cancel_file_drop").put("blobId", java.math.BigInteger("9223372036854775809"))
+        assertTrue(cmd.toString().contains("\"blobId\":9223372036854775809"))
+    }
 }

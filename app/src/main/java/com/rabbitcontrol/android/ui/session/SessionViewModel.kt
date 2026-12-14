@@ -75,6 +75,8 @@ class SessionViewModel(
 
     fun resetCapsLockInput() = remoteKeys.resetCapsLock()
 
+    internal var windowKeyHandler: ((KeyEvent) -> Boolean)? = null
+
     fun dispatchRemoteKeyEvent(event: KeyEvent): Boolean {
         if (sessionState.value.watchOnly) return false
         return remoteKeys.dispatch(event)
@@ -86,7 +88,6 @@ class SessionViewModel(
     private val _keyboardBarVisible = MutableStateFlow(false)
     val keyboardBarVisible: StateFlow<Boolean> = _keyboardBarVisible.asStateFlow()
 
-    private var preferredKeyboardMode: RemoteKeyboardMode = RemoteKeyboardMode.SystemIme
 
     private val keyActionQueue = Channel<suspend () -> Unit>(Channel.UNLIMITED)
     private val virtualKeyPressTimestamps = mutableMapOf<Int, Long>()
@@ -143,7 +144,7 @@ class SessionViewModel(
 
     fun toggleKeyboardBar() {
         val next = if (_keyboardMode.value == RemoteKeyboardMode.Hidden) {
-            preferredKeyboardMode
+            RemoteKeyboardMode.SystemIme
         } else {
             RemoteKeyboardMode.Hidden
         }
@@ -151,13 +152,10 @@ class SessionViewModel(
     }
 
     fun setKeyboardBarVisible(visible: Boolean) {
-        setKeyboardMode(if (visible) preferredKeyboardMode else RemoteKeyboardMode.Hidden)
+        setKeyboardMode(if (visible) RemoteKeyboardMode.SystemIme else RemoteKeyboardMode.Hidden)
     }
 
     fun setKeyboardMode(mode: RemoteKeyboardMode) {
-        if (mode != RemoteKeyboardMode.Hidden) {
-            preferredKeyboardMode = mode
-        }
         _keyboardMode.value = mode
         _keyboardBarVisible.value = mode != RemoteKeyboardMode.Hidden
     }

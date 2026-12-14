@@ -17,10 +17,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
@@ -284,15 +282,8 @@ fun SessionVirtualKeyboard(
 
     Surface(
         modifier = modifier
-            .then(
-                when {
-                    dockedTop -> Modifier.statusBarsPadding().padding(top = 4.dp)
-                    isPortrait -> Modifier.navigationBarsPadding().padding(bottom = 4.dp)
-                    else -> Modifier.padding(bottom = 6.dp)
-                },
-            )
-            .padding(horizontal = if (isPortrait) 4.dp else 8.dp)
-            .widthIn(max = if (isTablet) 780.dp else 480.dp)
+            .padding(4.dp)
+            .widthIn(max = if (isTablet) 620.dp else 424.dp)
             .fillMaxWidth(),
         shape = RoundedCornerShape(12.dp),
         color = SessionPalette.chromeElevated.copy(alpha = panelAlpha),
@@ -323,9 +314,9 @@ fun SessionVirtualKeyboard(
             ) {
                 Box(
                     modifier = Modifier
-                        .padding(top = 1.dp, bottom = 2.dp)
-                        .width(32.dp)
-                        .height(3.dp)
+                        .padding(vertical = 6.dp)
+                        .width(52.dp)
+                        .height(4.dp)
                         .clip(CircleShape)
                         .background(SessionPalette.muted.copy(alpha = 0.55f)),
                 )
