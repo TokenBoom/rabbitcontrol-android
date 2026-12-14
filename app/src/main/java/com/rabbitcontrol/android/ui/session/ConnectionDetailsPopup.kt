@@ -90,6 +90,7 @@ internal fun ConnectionDetailsPopup(
     displayConfig: DisplayConfigModel?,
     networkDiagnostics: NetworkDiagnosticsModel?,
     codecAndDecode: String,
+    encoderLabel: String,
     onOpenQualitySettings: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -152,7 +153,7 @@ internal fun ConnectionDetailsPopup(
                     }
                     if (codecAndDecode.isNotBlank()) DetailRow(stringResource(R.string.net_detail_codec), codecAndDecode)
                     val encoder = listOfNotNull(
-                        displayConfig?.encoderHardware?.let { stringResource(if (it) R.string.session_hw_encode else R.string.session_sw_encode) },
+                        encoderLabel,
                         displayConfig?.captureBackend?.takeIf { it.isNotBlank() },
                     ).joinToString(" · ")
                     if (encoder.isNotBlank()) DetailRow(stringResource(R.string.net_detail_encoder), encoder)

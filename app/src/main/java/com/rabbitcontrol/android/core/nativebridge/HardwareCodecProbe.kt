@@ -110,7 +110,9 @@ internal object HardwareCodecProbe {
         val arr = JSONArray()
         appendSerializedCandidates(arr, selectCodecCandidates(entries, codecIds, encoder = false))
         if (includeEncoders) {
-            appendSerializedCandidates(arr, selectCodecCandidates(entries, codecIds, encoder = true))
+            // Both Android host backends implement AVC and HEVC only, even on AV1-capable SoCs.
+            val hostCodecs = codecIds.filter { it == "h264" || it == "hevc" }
+            appendSerializedCandidates(arr, selectCodecCandidates(entries, hostCodecs, encoder = true))
         }
         return arr.toString()
     }

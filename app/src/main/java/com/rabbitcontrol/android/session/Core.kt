@@ -18,6 +18,7 @@ internal object Core {
     external fun setDebugLogDir(dir: String?): Boolean
 
     external fun coreInfo(): String
+    external fun codecChoiceSnapshotJson(): String
     external fun resolveUiError(code: String, detail: String? = null): String
     external fun setProxyConfig(configJson: String): String
     external fun requestWol(deviceId: String): String

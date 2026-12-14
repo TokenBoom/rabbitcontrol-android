@@ -177,6 +177,7 @@ class SessionViewModel(
     fun setClipboardEnabled(enabled: Boolean) = sessionManager.setClipboardEnabled(enabled)
     fun setStreamParams(width: Int, height: Int, fps: Int) = sessionManager.setStreamParams(width, height, fps)
     fun setBitrate(bps: Int) = sessionManager.setBitrate(bps)
+    fun triggerCodecReprobe() = sessionManager.triggerCodecReprobe()
     fun setCodec(codec: String) = sessionManager.setCodec(codec)
     fun setPreferHardwareDecode(preferHardware: Boolean) = sessionManager.setPreferHardwareDecode(preferHardware)
     fun setConnectionMode(mode: ConnectionModePref) = sessionManager.setConnectionMode(mode)

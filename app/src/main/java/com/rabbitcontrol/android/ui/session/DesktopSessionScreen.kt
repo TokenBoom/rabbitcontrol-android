@@ -134,6 +134,7 @@ import com.rabbitcontrol.android.core.nativebridge.HudSnapshotModel
 import com.rabbitcontrol.android.core.nativebridge.MediaDiagnosticsModel
 import com.rabbitcontrol.android.core.nativebridge.NegotiatedStreamInfo
 import com.rabbitcontrol.android.core.nativebridge.formatVideoCodecLabel
+import com.rabbitcontrol.android.core.session.CodecSession
 import com.rabbitcontrol.android.core.session.NetworkDiagnosticsFormatter
 import com.rabbitcontrol.android.core.session.NetworkDiagnosticsModel
 import com.rabbitcontrol.android.core.session.SessionStatus
@@ -522,7 +523,7 @@ fun DesktopSessionScreen(
                                     networkDiagnosticsFlow = viewModel.networkDiagnostics,
                                     displayConfig = state.displayConfig,
                                     negotiated = state.negotiated,
-                                    preferHardware = prefs.preferHardwareDecode,
+                                    codecs = state.codecs,
                                     compact = maxWidth < 194.dp,
                                     onClick = { openControlPanel(ControlPanelTab.Display) },
                                 )
@@ -1615,7 +1616,7 @@ private fun LiveMiniHudBadge(
     networkDiagnosticsFlow: StateFlow<NetworkDiagnosticsModel?>,
     displayConfig: DisplayConfigModel?,
     negotiated: NegotiatedStreamInfo?,
-    preferHardware: Boolean,
+    codecs: CodecSession,
     compact: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -1624,10 +1625,8 @@ private fun LiveMiniHudBadge(
     val media by mediaFlow.collectAsStateWithLifecycle()
     val networkDiagnostics by networkDiagnosticsFlow.collectAsStateWithLifecycle()
     var showDetails by remember { mutableStateOf(false) }
-    val codec = formatVideoCodecLabel(media.streamCodec.ifBlank { displayConfig?.codec }, media.codecName)
-    val decoderActive = media.codecName.isNotBlank() || media.decodedFrames > 0L || media.renderedFrames > 0L
-    val decoderHardware = if (decoderActive) media.hardware else preferHardware
-    val decoder = stringResource(if (decoderHardware) R.string.cp_hw_decode else R.string.cp_sw_decode)
+    val codec = formatVideoCodecLabel(codecs.displayedCodec(media, displayConfig))
+    val decoder = stringResource(codecs.decoderLabel(media))
     val codecAndDecode = listOfNotNull(codec, decoder).joinToString(" ")
     val transport = hud.transport.ifBlank { negotiated?.transport.orEmpty() }
     val resolution = hud.effectiveResolutionLabel
@@ -1665,6 +1664,7 @@ private fun LiveMiniHudBadge(
                 displayConfig = displayConfig,
                 networkDiagnostics = networkDiagnostics,
                 codecAndDecode = codecAndDecode,
+                encoderLabel = stringResource(codecs.encoderLabel(displayConfig?.encoderHardware)),
                 onOpenQualitySettings = onClick,
                 onDismiss = { showDetails = false },
             )

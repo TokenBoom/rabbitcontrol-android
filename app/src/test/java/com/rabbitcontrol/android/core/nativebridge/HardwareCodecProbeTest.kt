@@ -165,7 +165,7 @@ class HardwareCodecProbeTest {
             includeEncoders = true,
         )
         val arr = JSONArray(raw)
-        assertEquals(6, arr.length())
+        assertEquals(5, arr.length())
 
         val decoders = mutableListOf<String>()
         val encoders = mutableListOf<String>()
@@ -197,7 +197,6 @@ class HardwareCodecProbeTest {
         assertEquals(
             listOf(
                 "hevc:c2.qti.hevc.encoder",
-                "av1:c2.vendor.av1.encoder",
             ),
             encoders,
         )

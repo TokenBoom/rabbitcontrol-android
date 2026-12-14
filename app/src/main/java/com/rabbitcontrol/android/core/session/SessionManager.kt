@@ -22,6 +22,11 @@ import com.rabbitcontrol.android.core.session.window.WindowModeManager
 import com.rabbitcontrol.android.core.session.window.WindowModeParser
 import com.rabbitcontrol.android.core.i18n.AppStrings
 import com.rabbitcontrol.android.core.i18n.NativeErrorLocalizer
+import com.rabbitcontrol.android.core.nativebridge.CodecChoiceSnapshot
+import com.rabbitcontrol.android.core.nativebridge.NativeLibraryLoader
+import com.rabbitcontrol.android.core.nativebridge.codecChoiceCommand
+import com.rabbitcontrol.android.core.nativebridge.formatVideoCodecLabel
+import com.rabbitcontrol.android.core.nativebridge.readCodecChoiceSnapshot
 import com.rabbitcontrol.android.core.nativebridge.DisplayConfigModel
 import com.rabbitcontrol.android.core.nativebridge.FileTransferItem
 import com.rabbitcontrol.android.core.nativebridge.HostMuteStateModel
@@ -116,6 +121,7 @@ data class ActiveSessionState(
     val targetBitrateBps: Int? = null,
     val appliedAutoBitrateBps: Int? = null,
     val displayConfig: DisplayConfigModel? = null,
+    val codecs: CodecSession = CodecSession(),
     val firstFrameSeen: Boolean = false,
     val toolPermissions: ToolPermissionsModel = ToolPermissionsModel(),
     val mediaPaused: Boolean = false,
@@ -150,6 +156,7 @@ internal fun ActiveSessionState.withClearedSession(status: SessionStatus): Activ
         negotiated = null,
         targetBitrateBps = null,
         appliedAutoBitrateBps = null,
+        codecs = CodecSession(),
         displayConfig = if (status is SessionStatus.Ended) {
             displayConfig?.copy(
                 maxFps = 0,
@@ -298,6 +305,7 @@ class SessionManager(
     private var restartWindowMode = false
 
     private val cursorShapeDecoder = RemoteCursorShapeDecoder()
+    private var reprobeJob: Job? = null
     private var pendingDisconnect: SessionDisconnectInfo? = null
 
     private val _remoteCursorShape = MutableStateFlow<RemoteCursorShape?>(null)
@@ -350,6 +358,7 @@ class SessionManager(
         }
         val (requestId, previousClose) = synchronized(lifecycleLock) {
             val requestId = ++lifecycleId
+            _state.value = _state.value.copy(codecs = CodecSession())
             terminalListSessionId = requestId.takeIf { toolsOnly && terminalListOnly }
             requestId to closingSession
         }
@@ -734,42 +743,58 @@ class SessionManager(
     }
 
     fun setCodec(codec: String) {
-        val normalized = codec.trim().lowercase()
-        if (normalized.isEmpty()) return
-        val displayLabel = when (normalized) {
-            "hevc" -> "HEVC"
-            "av1" -> "AV1"
-            else -> "H.264"
+        val id = codec.trim().lowercase()
+        synchronized(lifecycleLock) {
+            val cur = _state.value
+            if (cur.status !is SessionStatus.Streaming || pendingDisconnect != null) return
+            val codecs = cur.codecs
+            val command = codecChoiceCommand(id, codecs.supported) ?: return
+            if (id != "auto" && codecs.active?.let { it.options[id]?.selectable != true } == true) return
+            if (codecs.requested == id) return
+            Core.sendSessionCommand(command.toString())
+            _state.value = cur.copy(codecs = codecs.request(id))
         }
+    }
+
+    fun triggerCodecReprobe() {
+        synchronized(lifecycleLock) {
+            val cur = _state.value
+            if (cur.status !is SessionStatus.Streaming || pendingDisconnect != null) return
+            val probing = cur.codecs.beginReprobe() ?: return
+            Core.sendSessionCommand(JSONObject().put("type", "trigger_codec_reprobe").toString())
+            _state.value = cur.copy(codecs = probing)
+            // A fast probe can finish before the native publisher samples "probing".
+            // Identical snapshots are deduplicated, so recover the button even with no event.
+            reprobeJob?.cancel()
+            val sessionId = lifecycleId
+            reprobeJob = scope.launch {
+                delay(1000)
+                synchronized(lifecycleLock) {
+                    val latest = _state.value
+                    if (sessionId != lifecycleId || !latest.codecs.probeRequested) return@launch
+                    val snapshot = readCodecChoiceSnapshot(Core::codecChoiceSnapshotJson)
+                    _state.value = latest.copy(codecs = latest.codecs.copy(probeRequested = false))
+                    if (snapshot != null) applyCodecChoice(snapshot)
+                }
+            }
+        }
+    }
+
+    private fun applyCodecChoice(snapshot: CodecChoiceSnapshot) {
         val cur = _state.value
-        val preferHw = prefsStore.state.value.preferHardwareDecode
-        if ((normalized == "hevc" || normalized == "av1") && !preferHw) {
-            Log.w("RC_DIAG", "setCodec($normalized) blocked: hardware decode disabled")
-            RabbitToast.info(
-                AppStrings.get(
-                    R.string.cp_codec_requires_hw_decode,
-                    "切换 $displayLabel 需要硬件解码，请先开启硬件解码",
-                    displayLabel,
-                ),
-            )
-            return
+        if (cur.status !is SessionStatus.Streaming || pendingDisconnect != null || !cur.codecs.supported) return
+        val next = cur.codecs.receive(snapshot)
+        _state.value = cur.copy(codecs = next)
+        when (next.resultSince(cur.codecs)) {
+            "confirmed" -> {
+                val label = formatVideoCodecLabel(snapshot.clientRenderedCodec) ?: return
+                RabbitToast.success(AppStrings.get(R.string.codec_confirmed, "已出画 · $label", label))
+            }
+            "fallback" -> {
+                val reason = AppStrings.get(codecReason(snapshot.lastReason), "原因未知")
+                RabbitToast.warning(AppStrings.get(R.string.codec_fallback, "编码已回退 · $reason", reason))
+            }
         }
-        val dc = cur.displayConfig
-        if (normalized == "hevc" && dc != null && !dc.clientSupportsHevc) {
-            Log.w("RC_DIAG", "setCodec(hevc) blocked: session clientSupportsHevc=false")
-            RabbitToast.info(
-                AppStrings.get(
-                    R.string.cp_codec_session_unsupported,
-                    "当前会话暂不支持 $displayLabel 编码",
-                    displayLabel,
-                ),
-            )
-            return
-        }
-        Log.i("RC_DIAG", "setCodec codec=$normalized")
-        Core.sendSessionCommand(
-            JSONObject().put("type", "set_codec").put("codec", normalized).toString(),
-        )
     }
 
     fun setPreferHardwareDecode(preferHardware: Boolean) {
@@ -1136,6 +1161,8 @@ class SessionManager(
     }
 
     private fun cancelSessionJobs() {
+        reprobeJob?.cancel()
+        reprobeJob = null
         pollJob?.cancel()
         pollJob = null
         backgroundLockJob?.cancel()
@@ -1252,8 +1279,20 @@ class SessionManager(
                     watchOnly = data.optBoolean("watch_only", _state.value.watchOnly),
                 )
             }
+            "codec_choice_state" -> if (data != null) {
+                CodecChoiceSnapshot.parse(data)?.let(::applyCodecChoice)
+            }
             "negotiated" -> if (data != null) {
                 val neg = parseNegotiatedStreamInfo(data)
+                val supportsChoice = NativeLibraryLoader.state.value.codecChoiceV1
+                val codecs = if (_state.value.status is SessionStatus.Streaming) {
+                    _state.value.codecs
+                } else {
+                    CodecSession(
+                        supported = supportsChoice,
+                        snapshot = if (supportsChoice) readCodecChoiceSnapshot(Core::codecChoiceSnapshotJson) else null,
+                    )
+                }
                 Log.i(
                     "RC_DIAG",
                     "sessionUpdate negotiated ${neg.width}x${neg.height}@${neg.fps} transport=${neg.transport} mtls=${neg.mtlsActive} watchOnly=${neg.watchOnly}",
@@ -1262,6 +1301,7 @@ class SessionManager(
                     status = SessionStatus.Streaming,
                     watchOnly = neg.watchOnly,
                     negotiated = neg,
+                    codecs = codecs,
                     targetBitrateBps = if (autoBitrateEnabled) null else _state.value.targetBitrateBps,
                 )
                 maybeSyncAutoBitrate(neg.width, neg.height, neg.fps)
@@ -1398,7 +1438,11 @@ class SessionManager(
                 if (cur.status !is SessionStatus.Switching) {
                     firstFrameRenderedBaseline = _media.value.renderedFrames
                 }
-                _state.value = cur.copy(status = SessionStatus.Switching(reason), firstFrameSeen = false)
+                _state.value = cur.copy(
+                    status = SessionStatus.Switching(reason),
+                    codecs = CodecSession(),
+                    firstFrameSeen = false,
+                )
                 scope.launch {
                     delay(1200L)
                     if (_state.value.status is SessionStatus.Switching && lastRequestTarget.isNotBlank()) {
@@ -1429,6 +1473,7 @@ class SessionManager(
                 }
                 _state.value = cur.copy(
                     status = SessionStatus.Reconnecting(attempt, maxAttempts, reason),
+                    codecs = CodecSession(),
                     firstFrameSeen = false,
                 )
             }
@@ -1544,6 +1589,7 @@ class SessionManager(
                         "autoReconnect=${info.autoReconnectEligible} code=${info.uiError?.code}",
                 )
                 pendingDisconnect = info
+                _state.value = _state.value.copy(codecs = CodecSession())
             }
             "cursor_shape_state" -> if (data != null) {
                 val shape = cursorShapeDecoder.decode(data)

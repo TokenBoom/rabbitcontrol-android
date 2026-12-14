@@ -123,8 +123,9 @@ import com.rabbitcontrol.android.core.nativebridge.LocalCodecSupport
 import com.rabbitcontrol.android.core.nativebridge.MediaDiagnosticsModel
 import com.rabbitcontrol.android.core.nativebridge.buildFpsMenuOptions
 import com.rabbitcontrol.android.core.nativebridge.formatVideoCodecLabel
-import com.rabbitcontrol.android.core.nativebridge.normalizeVideoCodecId
 import com.rabbitcontrol.android.core.session.ActiveSessionState
+import com.rabbitcontrol.android.core.session.CodecSession
+import com.rabbitcontrol.android.core.session.codecReason
 import com.rabbitcontrol.android.core.session.formatAdaptiveNoticeText
 import com.rabbitcontrol.android.ui.components.RabbitToast
 import com.rabbitcontrol.android.ui.theme.RabbitElevation
@@ -173,13 +174,8 @@ fun SessionControlPanel(
     val neg = state.negotiated
     val devTitle = state.deviceName.ifBlank { stringResource(R.string.cp_title_default) }
     val telemetry = if (neg != null) {
-        val decoderActive = diag.codecName.isNotBlank() || diag.decodedFrames > 0L || diag.renderedFrames > 0L
-        val useHw = if (decoderActive) diag.hardware else prefs.preferHardwareDecode
-        val hwTag = stringResource(if (useHw) R.string.cp_hw_decode else R.string.cp_sw_decode)
-        val codecTag = formatVideoCodecLabel(
-            diag.streamCodec.ifBlank { state.displayConfig?.codec },
-            diag.codecName,
-        )
+        val hwTag = stringResource(state.codecs.decoderLabel(diag))
+        val codecTag = formatVideoCodecLabel(state.codecs.displayedCodec(diag, state.displayConfig))
         if (codecTag != null) {
             "${neg.width}×${neg.height} · ${neg.fps}fps · $codecTag $hwTag · ${neg.transport}"
         } else {
@@ -830,14 +826,8 @@ private fun DisplayTabBody(
     val logicalH = dc?.activeLogicalHeight() ?: curH
     val curFps = dc?.fps ?: state.negotiated?.fps ?: 60
     val activeBps = state.targetBitrateBps
-    val activeCodecId = normalizeVideoCodecId(diag.streamCodec)
-        ?: normalizeVideoCodecId(dc?.codec)
-        ?: normalizeVideoCodecId(diag.codecName)
+    val activeCodecId = state.codecs.displayedCodec(diag, dc)
     val activeCodecLabel = formatVideoCodecLabel(activeCodecId) ?: "--"
-    val remoteSupported = remember(dc?.supportedCodecs) {
-        dc?.supportedCodecs?.mapNotNull { normalizeVideoCodecId(it) }?.toSet().orEmpty()
-    }
-    val decoderActive = diag.codecName.isNotBlank() || diag.decodedFrames > 0L || diag.renderedFrames > 0L
     val presetSelection = remember(dc?.presets, logicalW, logicalH) {
         selectCommonResolutionPresets(dc?.presets.orEmpty(), logicalW, logicalH, maxCommon = 5)
     }
@@ -942,7 +932,7 @@ private fun DisplayTabBody(
                     fontSize = 12.sp,
                     lineHeight = 17.sp,
                 )
-                if (adv.canEnableHevc) {
+                if (adv.canEnableHevc && state.codecs.active?.let { it.options["hevc"]?.selectable == true } != false) {
                     SessionKeyChip(stringResource(R.string.cp_advisory_switch_hevc)) {
                         viewModel.setCodec("hevc")
                     }
@@ -1057,51 +1047,7 @@ private fun DisplayTabBody(
         Text(stringResource(R.string.cp_video_codec), color = SessionPalette.muted, fontSize = 12.sp, fontWeight = FontWeight.Medium)
         Text(activeCodecLabel, color = SessionPalette.accentText, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
     }
-    val codecChoices = listOf(
-        "h264" to "H.264",
-        "hevc" to "HEVC",
-        "av1" to "AV1",
-    )
-    var hasDisabledCodec = false
-    FlowRow(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        codecChoices.forEach { (codecId, label) ->
-            val hostSupported = if (remoteSupported.isNotEmpty()) {
-                codecId in remoteSupported
-            } else {
-                codecId == "h264"
-            }
-            val localSupported = when (codecId) {
-                "h264" -> true
-                "hevc" -> if (dc != null) {
-                    dc.clientSupportsHevc && prefs.preferHardwareDecode
-                } else {
-                    prefs.preferHardwareDecode && localCodecSupport["hevc"]?.hasHardware == true
-                }
-                "av1" -> prefs.preferHardwareDecode && localCodecSupport["av1"]?.hasHardware == true
-                else -> false
-            }
-            val enabled = (hostSupported && localSupported) || (activeCodecId == codecId)
-            if (!enabled) hasDisabledCodec = true
-            SessionKeyChip(
-                label = label,
-                highlighted = activeCodecId == codecId,
-                enabled = enabled,
-            ) {
-                viewModel.setCodec(codecId)
-            }
-        }
-    }
-    if (hasDisabledCodec) {
-        Text(
-            text = stringResource(R.string.cp_codec_unsupported_hint),
-            color = SessionPalette.muted,
-            fontSize = 11.sp,
-        )
-    }
+    CodecChoiceMenu(state, activeCodecId, localCodecSupport, viewModel)
 
     HorizontalDivider(color = SessionPalette.border, thickness = 1.dp)
     Row(
@@ -1110,13 +1056,7 @@ private fun DisplayTabBody(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(stringResource(R.string.cp_decode_mode), color = SessionPalette.muted, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-        val statusLabel = when {
-            prefs.preferHardwareDecode && decoderActive && !diag.hardware -> stringResource(R.string.cp_decode_fallback_sw)
-            decoderActive && diag.hardware -> stringResource(R.string.cp_hw_decode)
-            decoderActive && !diag.hardware -> stringResource(R.string.cp_sw_decode)
-            prefs.preferHardwareDecode -> stringResource(R.string.cp_hw_decode)
-            else -> stringResource(R.string.cp_sw_decode)
-        }
+        val statusLabel = stringResource(state.codecs.decoderLabel(diag))
         Text(statusLabel, color = SessionPalette.accentText, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
     }
     Row(
@@ -1928,4 +1868,94 @@ private fun encodeImageUriToBase64(context: android.content.Context, uri: Uri): 
         if (jpeg.size > 170 * 1024) return null
         Base64.encodeToString(jpeg, Base64.NO_WRAP)
     }.getOrNull()
+}
+
+@Composable
+private fun CodecChoiceMenu(
+    state: ActiveSessionState,
+    rendered: String?,
+    local: Map<String, LocalCodecSupport>,
+    viewModel: SessionViewModel,
+) {
+    val codecs = state.codecs
+    // Selection and the rendered format in the header can differ during a switch.
+    val selected = codecs.requested ?: codecs.active?.selection ?: rendered
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        codecs.menu(state.displayConfig, local).forEach { item ->
+            val chosen = selected == item.id
+            val label = when (item.id) {
+                "auto" -> stringResource(R.string.codec_auto)
+                "hevc" -> "HEVC (H.265)"
+                else -> formatVideoCodecLabel(item.id).orEmpty()
+            }
+            val tint = when {
+                !item.enabled -> SessionPalette.muted
+                chosen -> SessionPalette.accentText
+                else -> SessionPalette.text
+            }
+            val shape = RoundedCornerShape(9.dp)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(shape)
+                    .background(if (chosen) SessionPalette.accent.copy(alpha = 0.12f) else SessionPalette.surface)
+                    .border(1.dp, if (chosen) SessionPalette.accent else SessionPalette.border, shape)
+                    .clickable(enabled = item.enabled) { viewModel.setCodec(item.id) }
+                    .defaultMinSize(minHeight = 40.dp)
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(label, color = tint, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                Spacer(Modifier.weight(1f))
+                val hint = item.hint ?: R.string.codec_recommended.takeIf { item.recommended }
+                if (hint != null) {
+                    val color = when {
+                        !item.enabled -> SessionPalette.muted
+                        item.recommended -> SessionPalette.accentText
+                        else -> SessionPalette.warning
+                    }
+                    Text(
+                        stringResource(hint),
+                        color = color,
+                        fontSize = 11.sp,
+                        lineHeight = 15.sp,
+                        modifier = Modifier.background(color.copy(alpha = 0.1f), RoundedCornerShape(6.dp))
+                            .padding(horizontal = 6.dp, vertical = 3.dp),
+                    )
+                }
+            }
+        }
+        CodecSwitchStatus(codecs)
+        SessionKeyChip(
+            label = stringResource(if (codecs.probing) R.string.codec_probing else R.string.codec_reprobe),
+            enabled = codecs.supported && !codecs.probing,
+            onClick = viewModel::triggerCodecReprobe,
+        )
+    }
+}
+
+@Composable
+private fun CodecSwitchStatus(codecs: CodecSession) {
+    val snapshot = codecs.active ?: return
+    val phase = if (codecs.requested != null) "pending_host" else snapshot.switchState
+    val message = when (phase) {
+        "pending_host" -> stringResource(R.string.codec_pending_host)
+        "pending_frame" -> stringResource(R.string.codec_pending_frame)
+        "fallback", "rejected", "unavailable" -> {
+            val template = when (phase) {
+                "fallback" -> R.string.codec_fallback
+                "rejected" -> R.string.codec_rejected
+                else -> R.string.codec_unavailable
+            }
+            stringResource(template, stringResource(codecReason(snapshot.lastReason)))
+        }
+        else -> return
+    }
+    Text(
+        message,
+        color = if (phase.startsWith("pending_")) SessionPalette.accentText else SessionPalette.warning,
+        fontSize = 12.sp,
+        modifier = Modifier.padding(vertical = 4.dp),
+    )
 }

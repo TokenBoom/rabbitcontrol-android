@@ -59,7 +59,7 @@ class HostScreenEncoder(
         val h = (height.coerceAtLeast(2)) and 1.inv()
         val targetFps = fps.coerceIn(10, 120)
         val targetBitrate = HostBitrateController.clampCeiling(bitrateBps)
-        val targetCodec = codecName.lowercase().ifBlank { "h264" }
+        val targetCodec = if (codecName.equals("hevc", ignoreCase = true)) "hevc" else "h264"
         val mime = if (targetCodec == "hevc") MediaFormat.MIMETYPE_VIDEO_HEVC else MediaFormat.MIMETYPE_VIDEO_AVC
         val nowMs = SystemClock.elapsedRealtime()
 

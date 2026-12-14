@@ -55,7 +55,7 @@ val manifestAbiVersion = (vendorCoreManifest["abiVersion"] as? Number)?.toInt()
 val bundledCoreVersion = ((project.findProperty("coreVersion") as String?)?.takeIf { it.isNotBlank() }
     ?: System.getenv("RC_CORE_VERSION")?.takeIf { it.isNotBlank() }
     ?: manifestCoreVersion
-    ?: "0.2.79")
+    ?: "0.2.81")
     .trim()
     .removePrefix("v")
     .removePrefix("V")
@@ -119,6 +119,8 @@ android {
         }
         jniLibs {
             useLegacyPackaging = true
+            // The signed release is already stripped. Preserve its manifest SHA-256 in the APK.
+            keepDebugSymbols += "**/librabbitcontrol_android.so"
         }
         resources {
             excludes += setOf(
