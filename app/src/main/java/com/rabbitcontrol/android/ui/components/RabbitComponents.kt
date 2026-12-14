@@ -582,18 +582,39 @@ fun RabbitSwitchRow(
             }
         }
         Spacer(modifier = Modifier.width(RabbitSpacing.Md))
-        Switch(
-            checked = checked,
-            onCheckedChange = onCheckedChange,
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = Color.White,
-                checkedTrackColor = palette.primary,
-                uncheckedThumbColor = palette.muted,
-                uncheckedTrackColor = palette.field,
-                uncheckedBorderColor = palette.lineStrong,
-            ),
-        )
+        RabbitSwitch(checked = checked, onCheckedChange = onCheckedChange)
     }
+}
+
+/** App-styled switch: solid primary track when on, outlined neutral track with a visible thumb when off. */
+@Composable
+fun RabbitSwitch(
+    checked: Boolean,
+    onCheckedChange: ((Boolean) -> Unit)?,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) {
+    val palette = LocalRabbitPalette.current
+    Switch(
+        checked = checked,
+        onCheckedChange = onCheckedChange,
+        modifier = modifier,
+        enabled = enabled,
+        colors = SwitchDefaults.colors(
+            checkedThumbColor = Color.White,
+            checkedTrackColor = palette.primary,
+            checkedBorderColor = palette.primary,
+            uncheckedThumbColor = palette.muted,
+            uncheckedTrackColor = palette.field,
+            uncheckedBorderColor = palette.lineStrong,
+            disabledCheckedThumbColor = Color.White,
+            disabledCheckedTrackColor = palette.primary.copy(alpha = 0.5f),
+            disabledCheckedBorderColor = palette.primary.copy(alpha = 0.5f),
+            disabledUncheckedThumbColor = palette.muted.copy(alpha = 0.6f),
+            disabledUncheckedTrackColor = palette.field,
+            disabledUncheckedBorderColor = palette.lineStrong,
+        ),
+    )
 }
 
 @Composable

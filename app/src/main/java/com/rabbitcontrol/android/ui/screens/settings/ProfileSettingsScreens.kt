@@ -70,7 +70,6 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -148,6 +147,7 @@ import com.rabbitcontrol.android.ui.components.RabbitPrimaryButton
 import com.rabbitcontrol.android.ui.components.RabbitSecondaryButton
 import com.rabbitcontrol.android.ui.components.RabbitSegmentedControl
 import com.rabbitcontrol.android.ui.components.RabbitStatusPill
+import com.rabbitcontrol.android.ui.components.RabbitSwitch
 import com.rabbitcontrol.android.ui.components.RabbitSwitchRow
 import com.rabbitcontrol.android.ui.components.RabbitTextField
 import com.rabbitcontrol.android.ui.components.RabbitToast
@@ -1975,7 +1975,7 @@ fun NetworkSettingsScreen(
                         )
                     }
 
-                    Switch(
+                    RabbitSwitch(
                         checked = upnpStatus.enabled,
                         enabled = !togglingUpnp,
                         onCheckedChange = { want ->
