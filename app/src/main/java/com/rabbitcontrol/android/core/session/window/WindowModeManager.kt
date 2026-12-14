@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
@@ -182,6 +183,10 @@ class WindowModeManager(private val scope: CoroutineScope) {
     fun focusWindow(windowId: Int) {
         val win = _state.value.windows.firstOrNull { it.windowId == windowId } ?: return
         _state.update { it.copy(focusedWindowId = windowId, badges = it.badges - win.appId) }
+        requestWindowFocus(windowId)
+    }
+
+    private fun requestWindowFocus(windowId: Int) {
         ctrl(JSONObject().put("kind", "window_focus_req").put("window_id", windowId))
     }
 
@@ -297,16 +302,40 @@ class WindowModeManager(private val scope: CoroutineScope) {
     }
 
     private fun applyWindows(windows: List<RemoteWindow>, revision: Long) {
-        val prev = _state.value.windows
+        val previous = _state.value
+        val prev = previous.windows
         val prevStreams = prev.filter { it.streamId in 1..255 }.associate { it.windowId to it.streamId }
         val nextStreams = windows.filter { it.streamId in 1..255 }.associate { it.windowId to it.streamId }
         prevStreams.forEach { (wid, sid) ->
             if (nextStreams[wid] != sid) runCatching { Core.attachWindowSurface(sid, null) }
         }
-        _state.update { st ->
-            val focused = st.focusedWindowId?.takeIf { id -> windows.any { it.windowId == id && !it.isFloating } }
-                ?: windows.filter { !it.isFloating }.maxByOrNull { if (it.state == RemoteWindowState.Normal) it.zOrder + 100_000 else it.zOrder }?.windowId
-            st.copy(windows = windows, topologyRevision = maxOf(revision, st.topologyRevision), focusedWindowId = focused)
+        // Only follow a newly displayable tab in the app being viewed. A window can be
+        // announced with stream_id=0 before capture starts. Reordering existing tabs is not an open.
+        val source = previous.focusedWindow
+        val newTab = source?.let { current ->
+            windows.asSequence()
+                .filter { it.appId == current.appId && it.windowId != current.windowId && it.isVisible && !it.isFloating }
+                .filter { next -> prev.none { it.windowId == next.windowId && it.isVisible && !it.isFloating } }
+                .maxByOrNull { it.zOrder }
+        }
+        val updated = _state.updateAndGet { st ->
+            val follow = newTab?.takeIf { st.focusedWindowId == source?.windowId }
+            val focused = follow?.windowId
+                ?: st.focusedWindowId?.takeIf { id -> windows.any { it.windowId == id && !it.isFloating } }
+                ?: windows.filterNot { it.isFloating }.maxWithOrNull(
+                    compareBy<RemoteWindow> { it.isVisible }
+                        .thenBy { it.appId == st.focusedWindow?.appId }
+                        .thenBy { it.zOrder },
+                )?.windowId
+            st.copy(
+                windows = windows,
+                topologyRevision = maxOf(revision, st.topologyRevision),
+                focusedWindowId = focused,
+                badges = if (follow == null) st.badges else st.badges - follow.appId,
+            )
+        }
+        if (newTab != null && updated.active && updated.focusedWindowId == newTab.windowId) {
+            requestWindowFocus(newTab.windowId)
         }
     }
 

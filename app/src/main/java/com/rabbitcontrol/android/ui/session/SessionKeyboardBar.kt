@@ -281,6 +281,8 @@ fun SessionKeyChip(
 @Composable
 internal fun DesktopImeTools(
     viewport: DesktopTypingViewport,
+    portrait: Boolean,
+    dockModifier: Modifier,
     expanded: Boolean,
     sticky: Boolean,
     onToggle: () -> Unit,
@@ -288,56 +290,83 @@ internal fun DesktopImeTools(
     onClose: () -> Unit,
     bar: @Composable () -> Unit,
 ) {
+    val moveLabel = stringResource(R.string.kbd_pan_view)
+    val move: @Composable (Modifier) -> Unit = { modifier ->
+        Box(
+            modifier.semantics { contentDescription = moveLabel }
+                .pointerInput(viewport) {
+                    detectVerticalDragGestures { change, dy ->
+                        change.consume()
+                        viewport.drag(dy)
+                    }
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(Icons.Rounded.UnfoldMore, null, tint = SessionPalette.text)
+        }
+    }
     Column(
         Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        BoxWithConstraints(Modifier.fillMaxWidth().weight(1f).padding(horizontal = 5.dp)) {
-            val short = maxHeight < 92.dp
-            val panel = Modifier.clip(RoundedCornerShape(15.dp))
-                .background(SessionPalette.chromeElevated.copy(alpha = .91f))
-                .border(1.dp, SessionPalette.borderSubtle, RoundedCornerShape(15.dp))
-            val moveLabel = stringResource(R.string.kbd_pan_view)
-            val move: @Composable () -> Unit = {
-                Box(
-                    Modifier.size(42.dp).semantics { contentDescription = moveLabel }
-                        .pointerInput(viewport) {
-                            detectVerticalDragGestures { change, dy ->
-                                change.consume()
-                                viewport.drag(dy)
-                            }
-                        },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(Icons.Rounded.UnfoldMore, null, tint = SessionPalette.text)
+        if (portrait) {
+            Spacer(Modifier.weight(1f))
+        } else {
+            BoxWithConstraints(Modifier.fillMaxWidth().weight(1f).padding(horizontal = 5.dp)) {
+                val short = maxHeight < 92.dp
+                val panel = Modifier.clip(RoundedCornerShape(15.dp))
+                    .background(SessionPalette.chromeElevated.copy(alpha = .91f))
+                    .border(1.dp, SessionPalette.borderSubtle, RoundedCornerShape(15.dp))
+                val left: @Composable () -> Unit = {
+                    TypingTool(Icons.Rounded.Keyboard, R.string.kbd_small, true, !short, onSmallKeyboard)
+                    TypingTool(Icons.Rounded.MoreHoriz, R.string.wm_shortcuts, expanded || sticky, !short, onToggle)
+                }
+                val right: @Composable () -> Unit = {
+                    move(Modifier.size(42.dp))
+                    TypingTool(Icons.Rounded.KeyboardHide, R.string.kbd_cd_collapse, false, false, onClose)
+                }
+                if (short) {
+                    Row(Modifier.align(Alignment.CenterStart).then(panel)) { left() }
+                    Row(Modifier.align(Alignment.CenterEnd).then(panel)) { right() }
+                } else {
+                    Column(Modifier.align(Alignment.CenterStart).then(panel)) { left() }
+                    Column(Modifier.align(Alignment.CenterEnd).then(panel)) { right() }
                 }
             }
-            val left: @Composable () -> Unit = {
-                TypingTool(Icons.Rounded.Keyboard, R.string.kbd_small, true, !short, onSmallKeyboard)
-                TypingTool(Icons.Rounded.MoreHoriz, R.string.wm_shortcuts, expanded || sticky, !short, onToggle)
-            }
-            val right: @Composable () -> Unit = {
-                move()
-                TypingTool(Icons.Rounded.KeyboardHide, R.string.kbd_cd_collapse, false, false, onClose)
-            }
-            if (short) {
-                Row(Modifier.align(Alignment.CenterStart).then(panel)) { left() }
-                Row(Modifier.align(Alignment.CenterEnd).then(panel)) { right() }
-            } else {
-                Column(Modifier.align(Alignment.CenterStart).then(panel)) { left() }
-                Column(Modifier.align(Alignment.CenterEnd).then(panel)) { right() }
+        }
+        // In portrait the shortcuts replace the dock, so tools never cover the sides of the video.
+        Column(dockModifier, horizontalAlignment = Alignment.CenterHorizontally) {
+            if (expanded) {
+                bar()
+            } else if (portrait) {
+                Row(
+                    Modifier.fillMaxWidth().background(SessionPalette.chrome).height(46.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    val slot = Modifier.weight(1f)
+                    TypingTool(Icons.Rounded.Keyboard, R.string.kbd_small, true, true, onSmallKeyboard, slot)
+                    TypingTool(Icons.Rounded.MoreHoriz, R.string.wm_shortcuts, sticky, true, onToggle, slot)
+                    move(slot.height(46.dp))
+                    TypingTool(Icons.Rounded.KeyboardHide, R.string.kbd_cd_collapse, false, false, onClose, slot)
+                }
             }
         }
-        if (expanded) bar()
     }
 }
 
 @Composable
-private fun TypingTool(icon: ImageVector, label: Int, active: Boolean, caption: Boolean, onClick: () -> Unit) {
+private fun TypingTool(
+    icon: ImageVector,
+    label: Int,
+    active: Boolean,
+    caption: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val color = if (active) SessionPalette.accentText else SessionPalette.text
     val title = stringResource(label)
     Column(
-        modifier = Modifier.size(if (caption) 45.dp else 42.dp).clickable(onClick = onClick),
+        modifier = modifier.size(if (caption) 45.dp else 42.dp).clickable(onClick = onClick),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
     ) {
         Icon(icon, if (caption) null else title, Modifier.size(21.dp), tint = color)

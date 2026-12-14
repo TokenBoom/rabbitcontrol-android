@@ -14,6 +14,26 @@ All notable user-facing changes to **RabbitControl Android** are documented in t
 
 ---
 
+## [v0.2.13] - 2026-12-14
+
+This release bundles signed `rabbitcontrol-core v0.2.81` and improves window-mode control, video codec selection, and portrait keyboard handling.
+
+### Changed & Added
+
+- Control individual remote application windows, switch between shared windows, and connect directly to the desktop from a device card.
+- Select supported video codecs during a session, with capability checks, switching feedback, and first-frame confirmation (#66).
+- View connection details, use lockable right-click and drag modes, and control two-finger zoom and sidebar visibility.
+- Improve portrait keyboard controls and keep the remote window above the keyboard and its operation bar.
+- Update the app to `0.2.13` (`versionCode = 37`).
+
+### Fixed
+
+- Automatically switch to newly opened windows belonging to the active application.
+- Keep the device list stable across refreshes and prevent remote actions on offline devices.
+- Improve remote cursor rendering, disconnect handling, and the visibility of device and UPnP status.
+
+---
+
 ## [v0.2.12] - 2026-12-12
 
 This release bundles signed `rabbitcontrol-core v0.2.78` and `rabbitcontrol-android-media v0.2.78` (ABI v2). It improves screen streaming from Android hosts, local network discovery, connection security, and session diagnostics.

@@ -6,17 +6,27 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class DesktopKeyboardTest {
+    @Test fun portraitTypingRespectsTheDockAndSkipsUncoveredSplitScreens() {
+        val view = DesktopTypingViewport()
+        view.full = IntSize(1200, 2300)
+        assertEquals(-100, view.offset(1440, 1540f, videoBottom = 1540))
+        assertEquals(0, view.offset(1440, 840f, videoBottom = 1040))
+        assertEquals(0, view.offset(1440, 180f, videoBottom = 1540))
+        assertEquals(-860, view.offset(1440, 2700f, videoBottom = 2700))
+        assertEquals(0, view.offset(2300, 1540f, videoBottom = 1540))
+    }
+
     @Test fun keyboardLeavesClickedLineVisibleAndClosingRestoresDesktop() {
         val view = DesktopTypingViewport()
         view.full = IntSize(2670, 1200)
         view.begin()
         assertEquals(65535, view.anchorY)
         assertEquals(-716, view.offset(484, 1140f))
-        view.pan(100f, 484, 1140f)
+        view.drag(100f)
         assertEquals(-616, view.offset(484, 1140f))
-        view.pan(5000f, 484, 1140f)
+        view.drag(5000f)
         assertEquals(0, view.offset(484, 1140f))
-        view.pan(-5000f, 484, 1140f)
+        view.drag(-5000f)
         assertEquals(-716, view.offset(484, 1140f))
         assertEquals(0, view.offset(1200, 1140f))
         view.clicked(8000)

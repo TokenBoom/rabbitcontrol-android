@@ -17,12 +17,30 @@ internal open class KeyboardViewport {
     var full = IntSize.Zero
     var scroll by mutableFloatStateOf(0f)
 
-    fun offset(visible: Int, anchor: Float): Int =
-        (visible / 2f - anchor + scroll).roundToInt().coerceIn((visible - full.height).coerceAtMost(0), 0)
+    private var startY = 0f
+    private var minY = 0f
 
-    fun pan(dy: Float, visible: Int, anchor: Float) {
-        val y = offset(visible, anchor)
-        scroll = (y + dy).coerceIn((visible - full.height).coerceAtMost(0).toFloat(), 0f) + anchor - visible / 2f
+    fun offset(visible: Int, anchor: Float, videoBottom: Int = full.height): Int {
+        // The centered SurfaceView may end well above the bottom of its black container.
+        // Only move the portion of the picture actually covered by the IME and its tools.
+        minY = (visible - videoBottom.coerceIn(0, full.height)).coerceAtMost(0).toFloat()
+        startY = (visible / 2f - anchor).coerceIn(minY, 0f)
+        return (startY + scroll).coerceIn(minY, 0f).roundToInt()
+    }
+
+    fun place(height: Int, stage: NativeVideoStageView?, anchorY: Int, portrait: Boolean): Int {
+        val visible = height.coerceIn(0, full.height)
+        val anchor = stage?.mapNormalizedToViewPoint(32768, anchorY)?.second
+            ?: full.height * (anchorY / 65535f)
+        val bottom = if (portrait && stage != null && stage.baseStageHeight > 1) {
+            stage.mapNormalizedToViewPoint(32768, 65535).second.roundToInt()
+        } else full.height
+        return offset(visible, anchor, bottom)
+    }
+
+    fun drag(delta: Float) {
+        val current = (startY + scroll).coerceIn(minY, 0f)
+        scroll = (current + delta).coerceIn(minY, 0f) - startY
     }
 }
 
@@ -30,8 +48,6 @@ internal class DesktopTypingViewport : KeyboardViewport() {
     private var lastClick: Int? = null
     var anchorY by mutableIntStateOf(65535)
         private set
-    var visibleHeight = 0
-    private var mappedY = 0f
 
     fun clicked(y: Int) {
         lastClick = y
@@ -41,16 +57,6 @@ internal class DesktopTypingViewport : KeyboardViewport() {
         anchorY = lastClick ?: 65535
         scroll = 0f
     }
-
-    fun place(height: Int, stage: NativeVideoStageView?): Int {
-        visibleHeight = height.coerceIn(0, full.height)
-        mappedY = stage?.mapNormalizedToViewPoint(32768, anchorY)?.second ?: full.height.toFloat()
-        return offset(visibleHeight, mappedY)
-    }
-
-    fun drag(delta: Float) {
-        pan(delta, visibleHeight, mappedY)
-    }
 }
 
 /** Keep the same SurfaceView attached, even while the IME is animating. */
@@ -58,11 +64,12 @@ internal fun Modifier.desktopKeyboardViewport(
     viewport: DesktopTypingViewport,
     stage: NativeVideoStageView?,
     visible: Int,
+    portrait: Boolean,
 ) = clipToBounds().layout { measurable, constraints ->
     val video = measurable.measure(constraints)
     viewport.full = IntSize(video.width, video.height)
     layout(video.width, video.height) {
-        video.place(0, viewport.place(visible, stage))
+        video.place(0, viewport.place(visible, stage, viewport.anchorY, portrait))
     }
 }
 

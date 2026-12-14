@@ -28,6 +28,18 @@ internal class WindowViewport : KeyboardViewport() {
         scroll = 0f
     }
 
+    // Fit can resize the SurfaceView after both the keyboard and the editor have settled.
+    // Read this state during placement so the new bottom triggers another placement by itself.
+    var surfaceBottom by mutableIntStateOf(0)
+
+    fun typingOffset(visible: Int, portrait: Boolean, stage: NativeVideoStageView?): Int {
+        if (!portrait) return place(visible, stage, anchor.second, portrait = false)
+        // The parent column has already reserved the IME and the entire editor/shortcut strip.
+        // Dock the picture itself here, even when the last click was near the top of the window.
+        val bottom = surfaceBottom.takeIf { it > 0 } ?: full.height
+        return offset(visible, bottom.toFloat(), videoBottom = bottom)
+    }
+
     var zoom = 1f
     var panX = 0f
     var panY = 0f
@@ -35,7 +47,7 @@ internal class WindowViewport : KeyboardViewport() {
 }
 
 internal fun Modifier.windowViewport(
-    viewport: WindowViewport, typing: Boolean, stage: NativeVideoStageView?,
+    viewport: WindowViewport, typing: Boolean, stage: NativeVideoStageView?, portrait: Boolean,
 ) = clipToBounds().layout { measurable, constraints ->
     val width = constraints.maxWidth
     val height = constraints.maxHeight
@@ -43,8 +55,7 @@ internal fun Modifier.windowViewport(
     val fullHeight = maxOf(height, viewport.full.height)
     val content = measurable.measure(Constraints.fixed(width, fullHeight))
     layout(width, height) {
-        val (x, y) = viewport.anchor
-        val anchor = stage?.mapNormalizedToViewPoint(x, y)?.second ?: fullHeight / 2f
-        content.place(0, if (typing) viewport.offset(height, anchor) else 0)
+        val offset = if (typing) viewport.typingOffset(height, portrait, stage) else 0
+        content.place(0, offset)
     }
 }

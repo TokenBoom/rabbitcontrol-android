@@ -62,6 +62,7 @@ class NativeVideoStageView(
     var panY: Float = 0f
         private set
     var onZoomChanged: ((Float) -> Unit)? = null
+    var onVideoBottomChanged: ((Int) -> Unit)? = null
 
     var baseStageWidth: Int = 1
         private set
@@ -77,6 +78,7 @@ class NativeVideoStageView(
         clipChildren = true
         clipToPadding = true
         addView(surfaceView, LayoutParams(1, 1, Gravity.CENTER))
+        surfaceView.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> reportVideoBottom() }
 
         addView(dragRing, LayoutParams(ringSize, ringSize, Gravity.TOP or Gravity.START))
         addView(cursorView, LayoutParams(defaultCursorW, defaultCursorH, Gravity.TOP or Gravity.START))
@@ -108,6 +110,14 @@ class NativeVideoStageView(
         }
     }
 
+    // Fit changes the laid-out bounds asynchronously. Zoom and pan change only the transform.
+    private fun reportVideoBottom() {
+        val notify = onVideoBottomChanged ?: return
+        if (surfaceView.height <= 1) return
+        val scaledExtra = (surfaceView.height - surfaceView.pivotY) * (surfaceView.scaleY - 1f)
+        notify((surfaceView.bottom + surfaceView.translationY + scaledExtra).roundToInt())
+    }
+
     fun setZoomAndPan(scale: Float, newPanX: Float, newPanY: Float) {
         val clampedScale = scale.coerceIn(1f, 4f)
         val changed = kotlin.math.abs(clampedScale - zoomScale) > 0.005f
@@ -120,6 +130,7 @@ class NativeVideoStageView(
         surfaceView.scaleY = zoomScale
         surfaceView.translationX = panX
         surfaceView.translationY = panY
+        reportVideoBottom()
         syncCursorTranslation()
         if (changed) {
             onZoomChanged?.invoke(zoomScale)

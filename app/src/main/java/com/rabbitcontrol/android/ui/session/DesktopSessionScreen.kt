@@ -186,7 +186,7 @@ fun DesktopSessionScreen(
         val typingView = remember(state.targetId) { DesktopTypingViewport() }
         val smallPosition = remember(state.targetId, isPortrait) { FloatingKeyboardPosition() }
         var showShortcuts by remember(systemTyping) { mutableStateOf(false) }
-        var shortcutSize by remember(showShortcuts) { mutableStateOf(IntSize.Zero) }
+        var imeDockHeight by remember(systemTyping, isPortrait) { mutableIntStateOf(0) }
 
     val streamW = state.displayConfig?.width ?: state.negotiated?.width ?: 1920
     val streamH = state.displayConfig?.height ?: state.negotiated?.height ?: 1080
@@ -417,7 +417,7 @@ fun DesktopSessionScreen(
 
         val clearHeight = if (systemTyping) {
             screenHeightPx - maxOf(imeHeight, WindowInsets.navigationBars.getBottom(density)) -
-                shortcutSize.height - (if (isPortrait) portraitTopInsetPx else 0)
+                imeDockHeight - (if (isPortrait) portraitTopInsetPx else 0)
         } else screenHeightPx
         fun sendButton(button: Int, down: Boolean) {
             if (button == 0 && !down) {
@@ -448,7 +448,7 @@ fun DesktopSessionScreen(
             content = {
                 Box(modifier = Modifier.layoutId("stage")) {
                     VideoAndCursorAndroidView(
-                        modifier = Modifier.fillMaxSize().desktopKeyboardViewport(typingView, stageRef, clearHeight),
+                        modifier = Modifier.fillMaxSize().desktopKeyboardViewport(typingView, stageRef, clearHeight, isPortrait),
                         onButton = ::sendButton,
                         onStageCreated = { stg ->
                             stg.onZoomChanged = { zoomScale = it }
@@ -802,6 +802,8 @@ fun DesktopSessionScreen(
         if (systemTyping) {
             DesktopImeTools(
                 viewport = typingView,
+                portrait = isPortrait,
+                dockModifier = Modifier.onSizeChanged { imeDockHeight = it.height },
                 expanded = showShortcuts,
                 sticky = stickyMods != 0,
                 onToggle = { showShortcuts = !showShortcuts },
@@ -819,7 +821,6 @@ fun DesktopSessionScreen(
                     onSwitchToVirtual = { viewModel.setKeyboardMode(RemoteKeyboardMode.VirtualFull) },
                     onPushClipboard = { viewModel.pushPhoneClipboard() },
                     onClose = { showShortcuts = false },
-                    modifier = Modifier.onSizeChanged { shortcutSize = it },
                 )
             }
         }

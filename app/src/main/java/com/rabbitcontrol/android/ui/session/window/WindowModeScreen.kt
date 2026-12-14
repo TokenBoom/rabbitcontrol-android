@@ -15,7 +15,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -324,6 +323,7 @@ fun WindowModeScreen(viewModel: SessionViewModel, onExitSession: () -> Unit, app
                             naturalScroll = prefs.naturalScroll,
                             watchOnly = !enabled || blocked,
                             typing = showKeyboard,
+                            portrait = portrait,
                             viewport = viewport,
                         )
                     }
@@ -486,6 +486,7 @@ private fun WindowStage(
     naturalScroll: Boolean,
     watchOnly: Boolean,
     typing: Boolean,
+    portrait: Boolean,
     viewport: WindowViewport,
 ) {
     var stage by remember { mutableStateOf<NativeVideoStageView?>(null) }
@@ -522,7 +523,7 @@ private fun WindowStage(
             if (attachedStream != 0) runCatching { Core.attachWindowSurface(attachedStream, null) }
         }
     }
-    Box(Modifier.fillMaxSize().windowViewport(viewport, typing, stage)) {
+    Box(Modifier.fillMaxSize().windowViewport(viewport, typing, stage, portrait)) {
         AndroidView(
             factory = { ctx ->
                 lateinit var view: NativeVideoStageView
@@ -535,6 +536,7 @@ private fun WindowStage(
                         attachedStream = 0
                     },
                 )
+                view.onVideoBottomChanged = { viewport.surfaceBottom = it }
                 view.onZoomChanged = { layoutTick++ }
                 view.post { view.setZoomAndPan(viewport.zoom, viewport.panX, viewport.panY) }
                 val wid = window.windowId
@@ -588,15 +590,12 @@ private fun WindowStage(
         }
     }
     if (typing) {
-        BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.CenterEnd) {
-            val visible = constraints.maxHeight
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.CenterEnd) {
             Box(Modifier.width(36.dp).height(76.dp).background(SessionPalette.chrome.copy(alpha = .72f),
-                RoundedCornerShape(14.dp)).pointerInput(stage, visible) {
+                RoundedCornerShape(14.dp)).pointerInput(viewport) {
                 detectVerticalDragGestures { change, dy ->
                     change.consume()
-                    val (x, y) = viewport.anchor
-                    val anchor = stage?.mapNormalizedToViewPoint(x, y)?.second ?: return@detectVerticalDragGestures
-                    viewport.pan(dy, visible, anchor)
+                    viewport.drag(dy)
                 }
             }, contentAlignment = Alignment.Center) {
                 Text("↕", color = SessionPalette.text, fontSize = 21.sp)
