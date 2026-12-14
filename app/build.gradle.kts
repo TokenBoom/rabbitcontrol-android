@@ -55,7 +55,7 @@ val manifestAbiVersion = (vendorCoreManifest["abiVersion"] as? Number)?.toInt()
 val bundledCoreVersion = ((project.findProperty("coreVersion") as String?)?.takeIf { it.isNotBlank() }
     ?: System.getenv("RC_CORE_VERSION")?.takeIf { it.isNotBlank() }
     ?: manifestCoreVersion
-    ?: "0.2.78")
+    ?: "0.2.79")
     .trim()
     .removePrefix("v")
     .removePrefix("V")
