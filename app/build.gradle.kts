@@ -55,7 +55,7 @@ val manifestAbiVersion = (vendorCoreManifest["abiVersion"] as? Number)?.toInt()
 val bundledCoreVersion = ((project.findProperty("coreVersion") as String?)?.takeIf { it.isNotBlank() }
     ?: System.getenv("RC_CORE_VERSION")?.takeIf { it.isNotBlank() }
     ?: manifestCoreVersion
-    ?: "0.2.81")
+    ?: "0.2.83")
     .trim()
     .removePrefix("v")
     .removePrefix("V")
@@ -73,8 +73,8 @@ android {
         applicationId = "com.rabbitcontrol.android"
         minSdk = 29
         targetSdk = 36
-        versionCode = (project.findProperty("versionCode") as String?)?.toIntOrNull() ?: 37
-        versionName = (project.findProperty("versionName") as String?)?.takeIf { it.isNotBlank() } ?: "0.2.13"
+        versionCode = (project.findProperty("versionCode") as String?)?.toIntOrNull() ?: 38
+        versionName = (project.findProperty("versionName") as String?)?.takeIf { it.isNotBlank() } ?: "0.2.14"
         ndk.abiFilters += "arm64-v8a"
         buildConfigField("int", "CORE_ABI_VERSION", coreAbiVersion.toString())
         buildConfigField("String", "BUNDLED_CORE_VERSION", "\"${escapeBuildConfigString(bundledCoreVersion)}\"")
