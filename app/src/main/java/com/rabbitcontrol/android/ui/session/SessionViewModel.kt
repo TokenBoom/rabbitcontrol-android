@@ -165,10 +165,7 @@ class SessionViewModel(
     fun setNaturalScroll(on: Boolean) = prefsStore.update { it.copy(naturalScroll = on) }
     fun setDirectTouchOffset(on: Boolean) = prefsStore.update { it.copy(directTouchOffset = on) }
     fun setShowHud(on: Boolean) = prefsStore.update { it.copy(showHud = on) }
-    fun setStillRefinementEnabled(on: Boolean) {
-        prefsStore.update { it.copy(stillRefinementEnabled = on) }
-        sessionManager.setStillRefinementEnabled(on)
-    }
+    fun setStillRefinementEnabled(on: Boolean) = sessionManager.setStillRefinementEnabled(on)
     fun setOrientationPref(pref: OrientationPreference) = prefsStore.update { it.copy(orientationPref = pref) }
     fun setPortraitLayoutMode(mode: PortraitLayoutMode) = prefsStore.update { it.copy(portraitLayoutMode = mode) }
 

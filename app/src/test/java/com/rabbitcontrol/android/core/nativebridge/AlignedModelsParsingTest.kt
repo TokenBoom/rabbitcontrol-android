@@ -124,6 +124,12 @@ class AlignedModelsParsingTest {
         assertEquals(24_000_000, recommendedAutoBitrateBps(3840, 2160, 60)) // 497M px/s
         assertEquals(36_000_000, recommendedAutoBitrateBps(3840, 2160, 120)) // 995M px/s
 
+        assertEquals(30_000_000, STILL_REFINE_DEFAULT_OFF_BITRATE_BPS)
+        assertTrue(defaultStillRefinementForBitrate(10_000_000))
+        assertTrue(defaultStillRefinementForBitrate(29_999_999))
+        assertFalse(defaultStillRefinementForBitrate(30_000_000))
+        assertFalse(defaultStillRefinementForBitrate(36_000_000))
+
         val hudWithLabel = HudSnapshotModel(
             resolution = "2774x1802",
             displayWidth = 1512,

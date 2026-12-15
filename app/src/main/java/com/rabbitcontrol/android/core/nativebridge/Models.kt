@@ -624,6 +624,16 @@ fun parseDisplayConfig(data: JSONObject): DisplayConfigModel {
 /** Default starting bitrate (bps) for dynamic `"auto"` mode aligned with `rabbitcontrol-core v0.2.14+`. */
 const val DEFAULT_AUTO_START_BITRATE_BPS: Int = 14_000_000
 
+/** Bitrate threshold (bps, 30 Mbps) at or above which still-frame refinement defaults OFF (`core v0.2.83`). */
+const val STILL_REFINE_DEFAULT_OFF_BITRATE_BPS: Int = 30_000_000
+
+/**
+ * Computes the default still-frame refinement state for a target bitrate (`core v0.2.83`):
+ * `< 30 Mbps` (strictly below 30 Mbps) defaults ON (`true`), `>= 30 Mbps` defaults OFF (`false`).
+ */
+fun defaultStillRefinementForBitrate(bitrateBps: Int): Boolean =
+    bitrateBps < STILL_REFINE_DEFAULT_OFF_BITRATE_BPS
+
 /**
  * Computes the dynamic `auto` target bitrate (bps) aligned with `rabbitcontrol-core v0.2.14+`
  * (`v0.2.15`) tiers: `10M / 14M / 16M / 24M / 36M`.

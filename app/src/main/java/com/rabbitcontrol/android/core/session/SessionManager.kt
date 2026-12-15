@@ -74,6 +74,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -117,6 +118,7 @@ data class ActiveSessionState(
     val watchOnly: Boolean = false,
     val audioMuted: Boolean = false,
     val clipboardEnabled: Boolean = true,
+    val stillRefinementEnabled: Boolean = true,
     val negotiated: NegotiatedStreamInfo? = null,
     val targetBitrateBps: Int? = null,
     val appliedAutoBitrateBps: Int? = null,
@@ -421,6 +423,11 @@ class SessionManager(
             windowMode.reset()
             loggedWindowEventKinds.clear()
             val isDesktopHost = !deviceOs.equals("android", ignoreCase = true)
+            val initialStillRefinement = resolveStillRefinementEnabled(
+                userOverride = prefs.stillRefinementUserOverride,
+                prefEnabled = prefs.stillRefinementEnabled,
+                bitrateBps = DEFAULT_AUTO_START_BITRATE_BPS,
+            )
             _state.value = ActiveSessionState(
                 targetId = targetId,
                 deviceName = deviceName,
@@ -432,6 +439,7 @@ class SessionManager(
                 watchOnly = watchOnly,
                 audioMuted = !prefs.audioEnabledDefault,
                 clipboardEnabled = prefs.clipboardEnabledDefault,
+                stillRefinementEnabled = initialStillRefinement,
                 mediaPaused = toolsOnly,
                 toolsOnly = toolsOnly,
                 privacy = PrivacyStateModel(supported = isDesktopHost),
@@ -452,7 +460,9 @@ class SessionManager(
             .put("toolsOnly", toolsOnly)
             .put("audioEnabled", prefs.audioEnabledDefault)
             .put("clipboardEnabled", prefs.clipboardEnabledDefault)
-            .put("stillRefinementEnabled", prefs.stillRefinementEnabled)
+        if (prefs.stillRefinementUserOverride) {
+            req.put("stillRefinementEnabled", prefs.stillRefinementEnabled)
+        }
         if (takeover) req.put("takeover", true)
         if (!password.isNullOrEmpty()) req.put("password", password)
 
@@ -630,13 +640,31 @@ class SessionManager(
         _remoteCursorShape.value = null
     }
 
+    private fun syncAutoStillRefinementForBitrate(bps: Int) {
+        val prefs = prefsStore.state.value
+        if (prefs.stillRefinementUserOverride) return
+        val nextStill = resolveStillRefinementEnabled(false, prefs.stillRefinementEnabled, bps)
+        if (_state.value.stillRefinementEnabled == nextStill) return
+        val sent = runCatching {
+            Core.sendSessionCommand(buildStillRefinementCommandJson(nextStill))
+        }.onFailure { err ->
+            Log.w("RC_DIAG", "autoStillRefinement failed enabled=$nextStill: ${err.message}")
+        }
+        if (sent.isSuccess && !prefsStore.state.value.stillRefinementUserOverride) {
+            _state.update { it.copy(stillRefinementEnabled = nextStill) }
+        }
+    }
+
     private fun maybeSyncAutoBitrate(width: Int, height: Int, fps: Int) {
         val cur = _state.value
         if (!autoBitrateEnabled || cur.watchOnly || cur.toolsOnly || width <= 0 || height <= 0) {
             return
         }
         val bps = recommendedAutoBitrateBps(width, height, if (fps > 0) fps else 60)
-        if (bps == lastAutoBitrateSentBps) return
+        if (bps == lastAutoBitrateSentBps) {
+            syncAutoStillRefinementForBitrate(bps)
+            return
+        }
         lastAutoBitrateSentBps = bps
         val sent = runCatching {
             Core.sendSessionCommand(JSONObject().put("type", "set_bitrate").put("bps", bps).toString())
@@ -649,52 +677,55 @@ class SessionManager(
             }
         }
         if (sent.isSuccess) {
-            _state.value = _state.value.copy(appliedAutoBitrateBps = bps)
+            _state.update { it.copy(appliedAutoBitrateBps = bps) }
+            syncAutoStillRefinementForBitrate(bps)
         }
     }
 
     fun setBitrate(bps: Int) {
-        val cur = _state.value
-        if (bps <= 0) {
-            autoBitrateEnabled = true
-            lastAutoBitrateSentBps = 0
-            _state.value = cur.copy(
-                targetBitrateBps = null,
-                appliedAutoBitrateBps = null,
-            )
-            val w = cur.displayConfig?.width ?: cur.negotiated?.width ?: 0
-            val h = cur.displayConfig?.height ?: cur.negotiated?.height ?: 0
-            val f = cur.displayConfig?.fps ?: cur.negotiated?.fps ?: 60
-            if (w > 0 && h > 0) {
-                maybeSyncAutoBitrate(w, h, f)
-            } else {
-                val fallbackBps = DEFAULT_AUTO_START_BITRATE_BPS
-                runCatching {
-                    Core.sendSessionCommand(
-                        JSONObject().put("type", "set_bitrate").put("bps", fallbackBps).toString(),
-                    )
-                }.onSuccess {
-                    lastAutoBitrateSentBps = fallbackBps
-                    _state.value = _state.value.copy(appliedAutoBitrateBps = fallbackBps)
+        synchronized(lifecycleLock) {
+            val cur = _state.value
+            if (bps <= 0) {
+                autoBitrateEnabled = true
+                lastAutoBitrateSentBps = 0
+                _state.update { it.copy(targetBitrateBps = null, appliedAutoBitrateBps = null) }
+                val w = cur.displayConfig?.width ?: cur.negotiated?.width ?: 0
+                val h = cur.displayConfig?.height ?: cur.negotiated?.height ?: 0
+                val f = cur.displayConfig?.fps ?: cur.negotiated?.fps ?: 60
+                if (w > 0 && h > 0) {
+                    maybeSyncAutoBitrate(w, h, f)
+                } else {
+                    val fallbackBps = DEFAULT_AUTO_START_BITRATE_BPS
+                    runCatching {
+                        Core.sendSessionCommand(
+                            JSONObject().put("type", "set_bitrate").put("bps", fallbackBps).toString(),
+                        )
+                    }.onSuccess {
+                        lastAutoBitrateSentBps = fallbackBps
+                        _state.update { it.copy(appliedAutoBitrateBps = fallbackBps) }
+                        syncAutoStillRefinementForBitrate(fallbackBps)
+                    }
                 }
+                return
             }
-            return
+            autoBitrateEnabled = false
+            lastAutoBitrateSentBps = 0
+            val sent = runCatching {
+                Core.sendSessionCommand(JSONObject().put("type", "set_bitrate").put("bps", bps).toString())
+            }.onSuccess {
+                Log.i("RC_DIAG", "setBitrate bps=$bps")
+            }.onFailure { err ->
+                Log.w("RC_DIAG", "setBitrate failed bps=$bps: ${err.message}")
+            }
+            _state.update {
+                it.copy(
+                    targetBitrateBps = bps,
+                    appliedAutoBitrateBps = null,
+                    negotiated = it.negotiated?.copy(bitrateBps = bps),
+                )
+            }
+            if (sent.isSuccess) syncAutoStillRefinementForBitrate(bps)
         }
-
-        autoBitrateEnabled = false
-        lastAutoBitrateSentBps = 0
-        runCatching {
-            Core.sendSessionCommand(JSONObject().put("type", "set_bitrate").put("bps", bps).toString())
-        }.onSuccess {
-            Log.i("RC_DIAG", "setBitrate bps=$bps")
-        }.onFailure { err ->
-            Log.w("RC_DIAG", "setBitrate failed bps=$bps: ${err.message}")
-        }
-        _state.value = cur.copy(
-            targetBitrateBps = bps,
-            appliedAutoBitrateBps = null,
-            negotiated = cur.negotiated?.copy(bitrateBps = bps),
-        )
     }
 
     fun setStreamParams(width: Int, height: Int, fps: Int) {
@@ -841,11 +872,36 @@ class SessionManager(
         synchronized(lifecycleLock) {
             val active = _state.value
             if (!active.needsDesktopMedia() || appLockStore.state.value.locked) return
+            val prefs = prefsStore.state.value
+            val effectiveBps = resolveEffectiveDesktopBitrateBps(active, autoBitrateEnabled)
+            val stillEnabled = resolveStillRefinementEnabled(
+                prefs.stillRefinementUserOverride,
+                prefs.stillRefinementEnabled,
+                effectiveBps,
+            )
+            if (stillEnabled != active.stillRefinementEnabled) {
+                runCatching {
+                    Core.sendSessionCommand(buildStillRefinementCommandJson(stillEnabled))
+                }.onFailure { err ->
+                    Log.w("RC_DIAG", "upgradeToDesktop stillRefine failed enabled=$stillEnabled: ${err.message}")
+                }
+            }
             Core.sendSessionCommand(JSONObject().put("type", "upgrade_to_desktop").toString())
             terminalListSessionId = null
             lastToolsOnly = false
             firstFrameRenderedBaseline = _media.value.renderedFrames
-            _state.value = active.copy(toolsOnly = false, mediaPaused = false, firstFrameSeen = false)
+            _state.update {
+                it.copy(
+                    toolsOnly = false,
+                    mediaPaused = false,
+                    firstFrameSeen = false,
+                    stillRefinementEnabled = stillEnabled,
+                )
+            }
+            val w = active.displayConfig?.width ?: active.negotiated?.width ?: 0
+            val h = active.displayConfig?.height ?: active.negotiated?.height ?: 0
+            val f = active.displayConfig?.fps ?: active.negotiated?.fps ?: 60
+            if (w > 0 && h > 0) maybeSyncAutoBitrate(w, h, f)
         }
     }
 
@@ -1099,9 +1155,17 @@ class SessionManager(
     }
 
     fun setStillRefinementEnabled(enabled: Boolean) {
-        Core.sendSessionCommand(
-            JSONObject().put("type", "set_still_refinement_enabled").put("enabled", enabled).toString(),
-        )
+        synchronized(lifecycleLock) {
+            prefsStore.update {
+                it.copy(stillRefinementEnabled = enabled, stillRefinementUserOverride = true)
+            }
+            runCatching {
+                Core.sendSessionCommand(buildStillRefinementCommandJson(enabled))
+            }.onFailure { err ->
+                Log.w("RC_DIAG", "setStillRefinementEnabled failed enabled=$enabled: ${err.message}")
+            }
+            _state.update { it.copy(stillRefinementEnabled = enabled) }
+        }
     }
 
     internal fun terminalListSessionFor(targetId: String): Long? = synchronized(lifecycleLock) {
@@ -1507,6 +1571,9 @@ class SessionManager(
                     firstFrameSeen = if (wasWaitingToResume) false else cur.firstFrameSeen,
                     negotiated = nextNeg,
                 )
+                if (nextNeg != null && nextNeg.width > 0 && nextNeg.height > 0) {
+                    maybeSyncAutoBitrate(nextNeg.width, nextNeg.height, nextNeg.fps)
+                }
             }
             "mouse_mode_state" -> if (data != null) {
                 val m = data.optString("mode", "smart").trim().lowercase().ifBlank { "smart" }

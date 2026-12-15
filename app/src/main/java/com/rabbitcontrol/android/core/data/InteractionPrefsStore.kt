@@ -115,6 +115,7 @@ data class InteractionPrefs(
     val hostAllowAssistFileTransfer: Boolean = true,
     val preferHardwareDecode: Boolean = true,
     val stillRefinementEnabled: Boolean = true,
+    val stillRefinementUserOverride: Boolean = false,
     val upnpEnabled: Boolean = false,
     val connectionMode: ConnectionModePref = ConnectionModePref.Auto,
     val autoLockRemoteOnDisconnect: Boolean = false,
@@ -157,6 +158,13 @@ class InteractionPrefsStore(context: Context) {
             ?: AppThemeMode.System
         val connectionMode = ConnectionModePref.fromWire(prefs.getString("connection_mode", null))
         val hostAuthMode = HostAuthMode.fromWire(prefs.getString("host_auth_mode", null))
+        val savedStillRefine = prefs.getBoolean("still_refinement_enabled", true)
+        val stillRefineOverride = if (prefs.contains("still_refinement_user_override")) {
+            prefs.getBoolean("still_refinement_user_override", false)
+        } else {
+            // Legacy migration: previous versions defaulted to true, so persisted false is an explicit user choice.
+            !savedStillRefine
+        }
         return InteractionPrefs(
             touchMode = touchMode,
             pointerSensitivity = prefs.getFloat("sensitivity", 1.15f).coerceIn(0.4f, 3.0f),
@@ -172,7 +180,8 @@ class InteractionPrefsStore(context: Context) {
             hostAllowRemoteAssist = prefs.getBoolean("host_allow_remote_assist", false),
             hostAllowAssistFileTransfer = prefs.getBoolean("host_allow_assist_file_transfer", true),
             preferHardwareDecode = prefs.getBoolean("prefer_hardware_decode", true),
-            stillRefinementEnabled = prefs.getBoolean("still_refinement_enabled", true),
+            stillRefinementEnabled = savedStillRefine,
+            stillRefinementUserOverride = stillRefineOverride,
             upnpEnabled = prefs.getBoolean("upnp_enabled", false),
             connectionMode = connectionMode,
             autoLockRemoteOnDisconnect = prefs.getBoolean("auto_lock_remote_on_disconnect", false),
@@ -206,6 +215,7 @@ class InteractionPrefsStore(context: Context) {
             .putBoolean("host_allow_assist_file_transfer", next.hostAllowAssistFileTransfer)
             .putBoolean("prefer_hardware_decode", next.preferHardwareDecode)
             .putBoolean("still_refinement_enabled", next.stillRefinementEnabled)
+            .putBoolean("still_refinement_user_override", next.stillRefinementUserOverride)
             .putBoolean("upnp_enabled", next.upnpEnabled)
             .putString("connection_mode", next.connectionMode.wireValue)
             .putBoolean(KEY_LEGACY_ENCRYPT_BY_DEFAULT, true)

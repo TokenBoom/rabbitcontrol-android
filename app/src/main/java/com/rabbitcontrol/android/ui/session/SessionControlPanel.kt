@@ -835,7 +835,7 @@ private fun DisplayTabBody(
     var showCreateVirtualDisplay by remember { mutableStateOf(false) }
 
     SessionSwitchRow(stringResource(R.string.cp_floating_hud), prefs.showHud, viewModel::setShowHud)
-    SessionSwitchRow("静画精细增强", prefs.stillRefinementEnabled, viewModel::setStillRefinementEnabled)
+    SessionSwitchRow("静画精细增强", state.stillRefinementEnabled, viewModel::setStillRefinementEnabled)
     Row(
         modifier = Modifier
             .fillMaxWidth()
