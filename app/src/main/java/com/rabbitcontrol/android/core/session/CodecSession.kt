@@ -15,6 +15,7 @@ internal data class CodecMenuItem(
     val enabled: Boolean,
     @get:StringRes val hint: Int? = null,
     val recommended: Boolean = false,
+    val checked: Boolean = false,
 )
 
 data class CodecSession(
@@ -22,6 +23,7 @@ data class CodecSession(
     val snapshot: CodecChoiceSnapshot? = null,
     val requested: String? = null,
     val probeRequested: Boolean = false,
+    val announced: Pair<String, String>? = null,
 ) {
     val active get() = snapshot?.takeIf { it.v1Active }
 
@@ -63,7 +65,7 @@ data class CodecSession(
         else -> R.string.codec_unverified
     }
 
-    fun request(id: String) = if (active == null) this else copy(requested = id)
+    fun request(id: String) = if (active == null) this else copy(requested = id, announced = null)
 
     fun receive(next: CodecChoiceSnapshot): CodecSession {
         // Core validates epochs and request IDs. Ignore buffered acknowledgements that
@@ -75,50 +77,85 @@ data class CodecSession(
         val ack = next.switchState == "pending_host" || next.switchState == "pending_frame" ||
             next.switchState == "confirmed"
         if (next.v1Active && ack && expected != null && next.selection != expected) return this
-        return copy(snapshot = next, requested = null, probeRequested = probeRequested && !next.probing)
+        // Core repeats a state while other fields catch up and walks its fallback ladder through
+        // the same one, so an outcome is news only once per request.
+        val before = active
+        val outcome = next.takeIf { it.v1Active && before != null }?.outcome()
+        val news = outcome != null && outcome != before?.outcome() && outcome != announced
+        return copy(
+            snapshot = next,
+            requested = null,
+            probeRequested = probeRequested && !next.probing,
+            announced = if (news) outcome else announced,
+        )
     }
 
-    fun resultSince(previous: CodecSession): String? {
-        val next = active ?: return null
-        val before = previous.active ?: return null
-        if (requested != null || (before.switchState == next.switchState && previous.requested == null)) return null
-        return when (next.switchState) {
-            "confirmed" -> "confirmed".takeIf {
-                next.clientRenderedCodec != null && next.clientRenderedCodec == next.hostActualCodec &&
-                    (previous.requested != null || before.switchState == "pending_host" || before.switchState == "pending_frame")
-            }
-            "fallback" -> "fallback"
-            else -> null
-        }
-    }
+    fun resultSince(previous: CodecSession): String? = announced?.takeIf { it != previous.announced }?.first
 
-    internal fun menu(display: DisplayConfigModel?, local: Map<String, LocalCodecSupport>): List<CodecMenuItem> {
-        val remote = display?.supportedCodecs.orEmpty().mapNotNull(::normalizeVideoCodecId).ifEmpty { listOf("h264") }
-        return codecChoices.map { id ->
-            val option = active?.options?.get(id)
-            when {
-                id == "auto" -> CodecMenuItem(id, supported, if (supported) null else R.string.codec_legacy)
-                option != null -> CodecMenuItem(id, option.selectable, option.hint(), option.recommended)
-                active != null -> CodecMenuItem(id, false, R.string.codec_unknown)
-                id == normalizeVideoCodecId(display?.codec) -> CodecMenuItem(id, true)
-                id !in remote -> CodecMenuItem(id, false, R.string.codec_no_encoder)
-                id == "h264" || (id == "hevc" && display?.clientSupportsHevc == true) ||
-                    local[id]?.let { it.hasHardware || it.hasSoftware } == true -> CodecMenuItem(id, true)
-                else -> CodecMenuItem(id, false, R.string.codec_no_decoder)
+    /** The format core keeps alive in software when no codec has hardware on both ends. */
+    val softwareCodec: String?
+        get() = active?.takeIf { v1 ->
+            !probing && v1.options.isNotEmpty() && v1.options.values.none { it.selectable || it.reason == "probing" }
+        }?.codecInEffect()
+
+    /** The codecs in core's order, with the ones that cannot be picked moved to the bottom. */
+    internal fun menu(
+        media: MediaDiagnosticsModel,
+        display: DisplayConfigModel?,
+        local: Map<String, LocalCodecSupport>,
+    ): List<CodecMenuItem> {
+        val v1 = active
+        val rows = if (v1 != null) {
+            v1.options.values.map { CodecMenuItem(it.codec, it.selectable, it.hint(), it.recommended) } +
+                codecChoices.filter { it !in v1.options }.map { CodecMenuItem(it, false, R.string.codec_unknown) }
+        } else {
+            val remote = display?.supportedCodecs.orEmpty().mapNotNull(::normalizeVideoCodecId).ifEmpty { listOf("h264") }
+            codecChoices.map { id ->
+                when {
+                    id == normalizeVideoCodecId(display?.codec) -> CodecMenuItem(id, true)
+                    id !in remote -> CodecMenuItem(id, false, R.string.codec_no_encoder)
+                    id == "h264" || (id == "hevc" && display?.clientSupportsHevc == true) ||
+                        local[id]?.let { it.hasHardware || it.hasSoftware } == true -> CodecMenuItem(id, true)
+                    else -> CodecMenuItem(id, false, R.string.codec_no_decoder)
+                }
             }
-        }
+        }.sortedBy { !it.enabled }
+        val inEffect = if (v1 != null) v1.codecInEffect() else displayedCodec(media, display)
+        // Core recommends every codec with hardware on both ends. Only the first is what Auto picks.
+        val best = rows.firstOrNull { it.enabled && it.recommended }?.id
+        return rows.map { it.copy(recommended = it.id == best, checked = it.enabled && it.id == inEffect) }
     }
+}
+
+/** What a result toast reports: the format now on screen, or why core fell back. */
+private fun CodecChoiceSnapshot.outcome(): Pair<String, String>? = when (switchState) {
+    "confirmed" -> clientRenderedCodec?.takeIf { it == hostActualCodec }?.let { "confirmed" to it }
+    "fallback" -> "fallback" to lastReason
+    else -> null
+}
+
+/** Auto has no menu row, so the row to check is whichever format is in effect. */
+private fun CodecChoiceSnapshot.codecInEffect(): String? = when (switchState) {
+    "unavailable" -> null
+    // The failed format stays on screen until the fallback IDR is rendered.
+    "fallback" -> hostActualCodec ?: clientRenderedCodec
+    "pending_frame" -> clientRenderedCodec
+    else -> clientRenderedCodec ?: hostActualCodec
 }
 
 @StringRes
 private fun CodecOption.hint(): Int? = when {
     reason != "none" && reason != "no_implementation" -> codecReason(reason)
-    !selectable && hostSupport == "unsupported" -> R.string.codec_no_encoder
-    !selectable && clientSupport == "unsupported" -> R.string.codec_no_decoder
+    selectable -> null
+    // Core offers a codec only with hardware on both ends, so name the side that lacks it.
+    !hasHardware(hostSupport, hostAcceleration) -> R.string.codec_no_encoder
+    !hasHardware(clientSupport, clientAcceleration) -> R.string.codec_no_decoder
     reason != "none" -> codecReason(reason)
-    !selectable -> R.string.codec_unknown
-    else -> null
+    else -> R.string.codec_unknown
 }
+
+private fun hasHardware(support: String, acceleration: String) =
+    support == "supported" && (acceleration == "verified_hardware" || acceleration == "declared_hardware")
 
 @StringRes
 internal fun codecReason(reason: String) = when (reason) {

@@ -826,8 +826,7 @@ private fun DisplayTabBody(
     val logicalH = dc?.activeLogicalHeight() ?: curH
     val curFps = dc?.fps ?: state.negotiated?.fps ?: 60
     val activeBps = state.targetBitrateBps
-    val activeCodecId = state.codecs.displayedCodec(diag, dc)
-    val activeCodecLabel = formatVideoCodecLabel(activeCodecId) ?: "--"
+    val activeCodecLabel = formatVideoCodecLabel(state.codecs.displayedCodec(diag, dc)) ?: "--"
     val presetSelection = remember(dc?.presets, logicalW, logicalH) {
         selectCommonResolutionPresets(dc?.presets.orEmpty(), logicalW, logicalH, maxCommon = 5)
     }
@@ -1047,7 +1046,7 @@ private fun DisplayTabBody(
         Text(stringResource(R.string.cp_video_codec), color = SessionPalette.muted, fontSize = 12.sp, fontWeight = FontWeight.Medium)
         Text(activeCodecLabel, color = SessionPalette.accentText, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
     }
-    CodecChoiceMenu(state, activeCodecId, localCodecSupport, viewModel)
+    CodecChoiceMenu(state, diag, localCodecSupport, viewModel)
 
     HorizontalDivider(color = SessionPalette.border, thickness = 1.dp)
     Row(
@@ -1873,21 +1872,15 @@ private fun encodeImageUriToBase64(context: android.content.Context, uri: Uri): 
 @Composable
 private fun CodecChoiceMenu(
     state: ActiveSessionState,
-    rendered: String?,
+    diag: MediaDiagnosticsModel,
     local: Map<String, LocalCodecSupport>,
     viewModel: SessionViewModel,
 ) {
     val codecs = state.codecs
-    // Selection and the rendered format in the header can differ during a switch.
-    val selected = codecs.requested ?: codecs.active?.selection ?: rendered
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        codecs.menu(state.displayConfig, local).forEach { item ->
-            val chosen = selected == item.id
-            val label = when (item.id) {
-                "auto" -> stringResource(R.string.codec_auto)
-                "hevc" -> "HEVC (H.265)"
-                else -> formatVideoCodecLabel(item.id).orEmpty()
-            }
+        codecs.menu(diag, state.displayConfig, local).forEach { item ->
+            val chosen = item.checked
+            val label = if (item.id == "hevc") "HEVC (H.265)" else formatVideoCodecLabel(item.id).orEmpty()
             val tint = when {
                 !item.enabled -> SessionPalette.muted
                 chosen -> SessionPalette.accentText
@@ -1927,6 +1920,14 @@ private fun CodecChoiceMenu(
             }
         }
         CodecSwitchStatus(codecs)
+        codecs.softwareCodec?.let {
+            Text(
+                stringResource(R.string.codec_software_mode, formatVideoCodecLabel(it).orEmpty()),
+                color = SessionPalette.warning,
+                fontSize = 12.sp,
+                modifier = Modifier.padding(vertical = 4.dp),
+            )
+        }
         SessionKeyChip(
             label = stringResource(if (codecs.probing) R.string.codec_probing else R.string.codec_reprobe),
             enabled = codecs.supported && !codecs.probing,

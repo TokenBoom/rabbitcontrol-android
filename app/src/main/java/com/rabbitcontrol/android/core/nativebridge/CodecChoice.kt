@@ -74,14 +74,14 @@ internal fun readCodecChoiceSnapshot(read: () -> String): CodecChoiceSnapshot? =
     null
 }
 
-internal val codecChoices = listOf("auto", "av1", "hevc", "h264")
+internal val codecChoices = listOf("av1", "hevc", "h264")
 
 /** A capable core translates choices to legacy wire messages itself when the peer lacks v1. */
 internal fun codecChoiceCommand(id: String, supported: Boolean): JSONObject? {
-    if (id !in codecChoices || (id == "auto" && !supported)) return null
+    if (id !in codecChoices) return null
     return JSONObject().apply {
         put("type", if (supported) "set_codec_choice" else "set_codec")
-        if (supported) put("mode", if (id == "auto") "auto" else "manual")
-        if (id != "auto") put("codec", id)
+        if (supported) put("mode", "manual")
+        put("codec", id)
     }
 }
