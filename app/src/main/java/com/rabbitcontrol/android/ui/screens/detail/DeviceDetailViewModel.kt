@@ -9,19 +9,24 @@ import com.rabbitcontrol.android.R
 import com.rabbitcontrol.android.core.data.AccountRepository
 import com.rabbitcontrol.android.core.data.DeviceToolKind
 import com.rabbitcontrol.android.core.data.TargetHistoryStore
-import com.rabbitcontrol.android.core.data.TerminalPasswordStore
+import com.rabbitcontrol.android.core.data.DeviceCredentialStore
 import com.rabbitcontrol.android.core.data.ToolOrderStore
 import com.rabbitcontrol.android.core.data.WallpaperCache
 import com.rabbitcontrol.android.core.error.RcUiErrorCodec
 import com.rabbitcontrol.android.core.i18n.AppStrings
+import com.rabbitcontrol.android.core.i18n.NativeErrorLocalizer
 import com.rabbitcontrol.android.core.nativebridge.RemoteDevice
 import com.rabbitcontrol.android.core.session.ActiveSessionState
+import com.rabbitcontrol.android.core.session.PasswordCheck
 import com.rabbitcontrol.android.core.session.SessionManager
+import com.rabbitcontrol.android.ui.components.RabbitToast
 import com.rabbitcontrol.android.ui.components.RcErrorHub
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class DeviceDetailViewModel(
     private val historyStore: TargetHistoryStore,
@@ -29,7 +34,7 @@ class DeviceDetailViewModel(
     val wallpaperCache: WallpaperCache,
     private val sessionManager: SessionManager,
     private val accountRepository: AccountRepository,
-    private val terminalPasswordStore: TerminalPasswordStore,
+    private val credentialStore: DeviceCredentialStore,
 ) : ViewModel() {
 
     val toolOrder: StateFlow<List<DeviceToolKind>> = toolOrderStore.order
@@ -37,7 +42,10 @@ class DeviceDetailViewModel(
     val activeSession: StateFlow<ActiveSessionState> = sessionManager.state
     val favoriteTargets: StateFlow<List<String>> = historyStore.favorites
     val devices: StateFlow<List<RemoteDevice>> = accountRepository.devices
-    val savedTerminalPasswordIds: StateFlow<Set<String>> = terminalPasswordStore.savedDeviceIds
+    val savedPasswordKeys: StateFlow<Set<String>> = credentialStore.saved
+    val autoUnlockKeys: StateFlow<Set<String>> = credentialStore.autoUnlock
+
+    fun credentialKey(deviceId: String): String? = credentialStore.keyOf(deviceId)
 
     private val _connecting = MutableStateFlow(false)
     val connecting: StateFlow<Boolean> = _connecting.asStateFlow()
@@ -172,8 +180,59 @@ class DeviceDetailViewModel(
         }
     }
 
-    fun clearSavedTerminalPassword(deviceId: String) {
-        terminalPasswordStore.clear(deviceId)
+    fun clearSavedPassword(deviceId: String) = credentialStore.clear(deviceId)
+
+    fun setAutoUnlock(deviceId: String, enabled: Boolean) = credentialStore.setAutoUnlock(deviceId, enabled)
+
+    private val _savingPassword = MutableStateFlow(false)
+    val savingPassword: StateFlow<Boolean> = _savingPassword.asStateFlow()
+
+    private val _passwordError = MutableStateFlow<String?>(null)
+    val passwordError: StateFlow<String?> = _passwordError.asStateFlow()
+
+    fun clearPasswordError() {
+        _passwordError.value = null
+    }
+
+    /**
+     * Saves the host's system login password and turns on unlock on connect. A running session to
+     * the device checks the password first. Without one it is saved as typed, since opening a
+     * session behind the user's back is not acceptable.
+     */
+    fun saveSystemPassword(deviceId: String, password: String, onSaved: () -> Unit) {
+        if (_savingPassword.value) return
+        _savingPassword.value = true
+        _passwordError.value = null
+        viewModelScope.launch {
+            val check = sessionManager.verifyDevicePassword(deviceId, password)
+            val rejected = when (check) {
+                null, PasswordCheck.Verified -> null
+                PasswordCheck.TimedOut ->
+                    AppStrings.get(R.string.detail_os_password_timeout, "校验超时，请检查网络后重试")
+                is PasswordCheck.Rejected -> when {
+                    check.invalidPassword ->
+                        AppStrings.get(R.string.detail_os_password_wrong, "系统密码错误，请核对后重新输入")
+                    else -> check.error?.takeIf { it.isNotBlank() }?.let(NativeErrorLocalizer::localize)
+                        ?: AppStrings.get(R.string.detail_os_password_failed, "密码校验失败，请重试")
+                }
+            }
+            val saved = rejected == null && withContext(Dispatchers.IO) { credentialStore.save(deviceId, password) }
+            _savingPassword.value = false
+            if (!saved) {
+                _passwordError.value = rejected
+                    ?: AppStrings.get(R.string.detail_os_password_not_saved, "密码保存失败")
+                return@launch
+            }
+            credentialStore.setAutoUnlock(deviceId, true)
+            RabbitToast.success(
+                if (check == null) {
+                    AppStrings.get(R.string.detail_os_password_unverified, "密码已保存，将在下次锁屏连接时验证")
+                } else {
+                    AppStrings.get(R.string.detail_os_password_verified, "密码校验通过并已保存")
+                },
+            )
+            onSaved()
+        }
     }
 
     fun sendWakeOnLan(deviceId: String, onSuccess: (String) -> Unit) {

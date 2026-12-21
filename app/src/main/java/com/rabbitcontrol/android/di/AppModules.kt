@@ -2,12 +2,12 @@ package com.rabbitcontrol.android.di
 
 import com.rabbitcontrol.android.core.data.AccountRepository
 import com.rabbitcontrol.android.core.data.AppLockStore
+import com.rabbitcontrol.android.core.data.DeviceCredentialStore
 import com.rabbitcontrol.android.core.data.InteractionPrefsStore
 import com.rabbitcontrol.android.core.data.PortMapRuleStore
 import com.rabbitcontrol.android.core.data.ProxyConfigStore
 import com.rabbitcontrol.android.core.data.SessionLayoutStore
 import com.rabbitcontrol.android.core.data.TargetHistoryStore
-import com.rabbitcontrol.android.core.data.TerminalPasswordStore
 import com.rabbitcontrol.android.core.data.ToolOrderStore
 import com.rabbitcontrol.android.core.data.WallpaperCache
 import com.rabbitcontrol.android.core.host.HostManager
@@ -28,14 +28,14 @@ import org.koin.dsl.module
 
 val dataModule = module {
     single { InteractionPrefsStore(androidContext()) }
-    single { AccountRepository(androidContext(), get()) }
+    single { DeviceCredentialStore(androidContext()) }
+    single { AccountRepository(androidContext(), get(), get()) }
     single { TargetHistoryStore(androidContext()) }
     single { ToolOrderStore(androidContext()) }
     single { WallpaperCache(androidContext()) }
     single { ProxyConfigStore(androidContext()) }
     single { SessionLayoutStore(androidContext()) }
     single { AppLockStore(androidContext()) }
-    single { TerminalPasswordStore(androidContext()) }
     single { PortMapRuleStore(androidContext()) }
     single { AppUpdateManager(androidContext()) }
     single { CoreUpdateManager(androidContext()) }
@@ -43,7 +43,7 @@ val dataModule = module {
 
 val sessionModule = module {
     single { ClipboardSyncBridge(androidContext()) }
-    single { SessionManager(androidContext(), get(), get(), get(), get(), get(), get()) }
+    single { SessionManager(androidContext(), get(), get(), get(), get(), get(), get(), get(), get()) }
     single { HostManager(androidContext(), get(), get()) }
 }
 

@@ -12,7 +12,7 @@ import com.rabbitcontrol.android.core.data.InteractionPrefs
 import com.rabbitcontrol.android.core.data.InteractionPrefsStore
 import com.rabbitcontrol.android.core.data.TerminalFontChoice
 import com.rabbitcontrol.android.core.data.TerminalFontStore
-import com.rabbitcontrol.android.core.data.TerminalPasswordStore
+import com.rabbitcontrol.android.core.data.DeviceCredentialStore
 import com.rabbitcontrol.android.core.error.RcUiErrorCodec
 import com.rabbitcontrol.android.core.i18n.AppStrings
 import com.rabbitcontrol.android.core.i18n.NativeErrorLocalizer
@@ -63,7 +63,7 @@ data class TerminalFontSettingsState(
 class TerminalViewModel(
     context: Context,
     private val sessionManager: SessionManager,
-    private val terminalPasswordStore: TerminalPasswordStore,
+    private val credentialStore: DeviceCredentialStore,
     private val prefsStore: InteractionPrefsStore,
 ) : ViewModel() {
 
@@ -85,7 +85,9 @@ class TerminalViewModel(
     val typeface = _typeface.asStateFlow()
     private var localFontsJob: Job? = null
     private var remoteFontsJob: Job? = null
-    val savedDeviceIds: StateFlow<Set<String>> = terminalPasswordStore.savedDeviceIds
+    val savedDeviceKeys: StateFlow<Set<String>> = credentialStore.saved
+
+    fun credentialKey(deviceId: String): String? = credentialStore.keyOf(deviceId)
 
     private val _sessions = MutableStateFlow<List<TerminalSessionSummary>>(emptyList())
     val sessions: StateFlow<List<TerminalSessionSummary>> = _sessions.asStateFlow()
@@ -137,7 +139,7 @@ class TerminalViewModel(
                     if (st.terminalLockState.required && !st.terminalLockState.unlocked) {
                         if (!autoAttemptedLockSession && st.targetId.isNotBlank()) {
                             autoAttemptedLockSession = true
-                            val saved = terminalPasswordStore.get(st.targetId)
+                            val saved = credentialStore.load(st.targetId)
                             if (saved != null) {
                                 sessionManager.unlockTerminal(
                                     password = saved.password,
@@ -155,7 +157,7 @@ class TerminalViewModel(
                         pendingRememberPassword = null
                         pendingRememberUsername = null
                         if (!pw.isNullOrEmpty() && st.targetId.isNotBlank()) {
-                            terminalPasswordStore.save(st.targetId, pw, user)
+                            credentialStore.save(st.targetId, pw, user)
                         }
                         refreshSessions()
                     }
@@ -344,7 +346,7 @@ class TerminalViewModel(
     fun clearSavedPassword() {
         val targetId = sessionManager.state.value.targetId
         if (targetId.isNotBlank()) {
-            terminalPasswordStore.clear(targetId)
+            credentialStore.clear(targetId)
         }
     }
 

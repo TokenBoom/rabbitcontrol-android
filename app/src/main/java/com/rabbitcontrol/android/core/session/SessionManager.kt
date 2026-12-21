@@ -8,13 +8,16 @@ import androidx.compose.runtime.Immutable
 import com.rabbitcontrol.android.error.RcErrorCodes
 import com.rabbitcontrol.android.error.RcUiError
 import com.rabbitcontrol.android.R
+import com.rabbitcontrol.android.core.data.AccountRepository
 import com.rabbitcontrol.android.core.data.AppLockStore
 import com.rabbitcontrol.android.core.data.ConnectionModePref
+import com.rabbitcontrol.android.core.data.DeviceCredentialStore
 import com.rabbitcontrol.android.core.data.InteractionPrefsStore
 import com.rabbitcontrol.android.core.data.PortMapRuleStore
 import com.rabbitcontrol.android.core.data.SavedPortMapRule
 import com.rabbitcontrol.android.core.data.TargetHistoryStore
 import com.rabbitcontrol.android.core.data.TerminalFontChoice
+import com.rabbitcontrol.android.core.data.UnlockGate
 import com.rabbitcontrol.android.core.data.WallpaperCache
 import com.rabbitcontrol.android.core.error.RcUiErrorCodec
 import com.rabbitcontrol.android.core.error.RcUiErrorException
@@ -74,6 +77,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -250,6 +254,8 @@ class SessionManager(
     private val clipboardBridge: ClipboardSyncBridge,
     private val appLockStore: AppLockStore,
     private val portMapRuleStore: PortMapRuleStore,
+    private val credentialStore: DeviceCredentialStore,
+    private val accountRepository: AccountRepository,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val lifecycleLock = Any()
@@ -308,6 +314,7 @@ class SessionManager(
 
     private val cursorShapeDecoder = RemoteCursorShapeDecoder()
     private var reprobeJob: Job? = null
+    @Volatile
     private var pendingDisconnect: SessionDisconnectInfo? = null
 
     private val _remoteCursorShape = MutableStateFlow<RemoteCursorShape?>(null)
@@ -315,6 +322,44 @@ class SessionManager(
 
     private val _hostScreenState = MutableStateFlow<HostScreenStateModel?>(null)
     val hostScreenState: StateFlow<HostScreenStateModel?> = _hostScreenState.asStateFlow()
+
+    // What the host reported on an earlier connection says nothing about its lock screen now.
+    @Volatile
+    private var hostScreenReported = false
+    @Volatile
+    private var terminalLockReported = false
+
+    private val desktopUnlock = DesktopUnlockController(
+        credentials = credentialStore,
+        scope = scope,
+        send = { command ->
+            runCatching { Core.sendSessionCommand(command.toString()) }.onFailure { err ->
+                error(RcUiErrorCodec.fromThrowable(err).message.ifBlank { err.message.orEmpty() })
+            }
+        },
+        inputs = ::desktopUnlockInputs,
+        gate = { UnlockGate.of(context, appLockStore.state.value) },
+        bridged = { NativeLibraryLoader.state.value.autoUnlockV1 },
+        // Cores without the bridge do not export this, and are never asked.
+        peerVerifiesPasswords = { runCatching { Core.peerSupportsPasswordVerify() }.getOrDefault(false) },
+        notify = ::showUnlockNotice,
+    )
+    val desktopUnlockState: StateFlow<DesktopUnlockUiState> = desktopUnlock.state
+
+    init {
+        scope.launch {
+            merge(
+                _state.map { listOf(it.status is SessionStatus.Streaming, it.targetId, it.watchOnly, it.toolsOnly) }
+                    .distinctUntilChanged(),
+                _hostScreenState,
+                windowMode.state.map { it.active }.distinctUntilChanged(),
+                appLockStore.state.map { it.enabled to it.locked }.distinctUntilChanged(),
+                credentialStore.saved,
+                credentialStore.autoUnlock,
+                accountRepository.profile.map { it != null }.distinctUntilChanged(),
+            ).collect { desktopUnlock.evaluate() }
+        }
+    }
 
     private val _networkDiagnostics = MutableStateFlow<NetworkDiagnosticsModel?>(null)
     val networkDiagnostics: StateFlow<NetworkDiagnosticsModel?> = _networkDiagnostics.asStateFlow()
@@ -417,6 +462,16 @@ class SessionManager(
             _media.value = MediaDiagnosticsModel()
             _networkDiagnostics.value = null
             _hostScreenState.value = null
+            hostScreenReported = false
+            terminalLockReported = false
+            // Reopening a live session (connection mode change, remote desktop switch) is still the
+            // same session to the user, so a lock they asked for has to hold.
+            val last = _state.value
+            val resumed = last.targetId == targetId && (
+                last.status is SessionStatus.Streaming || last.status is SessionStatus.Switching ||
+                    last.status is SessionStatus.Reconnecting
+                )
+            if (resumed) desktopUnlock.onReconnected() else desktopUnlock.onSessionOpened()
             resetRemoteCursorShape()
             pendingDisconnect = null
             restartWindowMode = windowMode.state.value.active
@@ -766,6 +821,7 @@ class SessionManager(
     }
 
     fun lockRemoteScreen() {
+        desktopUnlock.onUserLockedRemoteScreen()
         Core.sendSessionCommand(JSONObject().put("type", "lock_remote_screen").toString())
     }
 
@@ -905,12 +961,63 @@ class SessionManager(
         }
     }
 
-    /** Unlocks the owner's locked macOS desktop with the system login password (core v0.2.63+). */
-    fun unlockDesktop(password: String, username: String? = null) {
-        if (password.isEmpty()) return
-        val cmd = JSONObject().put("type", "desktop_unlock").put("password", password)
-        username?.trim()?.takeIf { it.isNotEmpty() }?.let { cmd.put("username", it) }
-        runCatching { Core.sendSessionCommand(cmd.toString()) }
+    /**
+     * Unlocks the owner's locked desktop with the system login password (core v0.2.63+). With
+     * [remember] the password is saved for this device once the host has accepted it.
+     */
+    fun unlockDesktop(password: String, username: String? = null, remember: Boolean = false): Boolean =
+        desktopUnlock.unlock(password, username, remember)
+
+    fun unlockDesktopWithSavedPassword() = desktopUnlock.unlockWithSaved()
+
+    fun cancelAutoUnlock() = desktopUnlock.cancelAuto()
+
+    fun confirmAutoUnlock(token: Long, granted: Boolean) = desktopUnlock.onUserAuth(token, granted)
+
+    /** Null when no running session can check the password with [deviceId]'s host. */
+    suspend fun verifyDevicePassword(deviceId: String, password: String): PasswordCheck? =
+        desktopUnlock.verifyOnline(deviceId, password)
+
+    private fun desktopUnlockInputs(): DesktopUnlockInputs? {
+        val cur = _state.value
+        if (cur.status !is SessionStatus.Streaming || pendingDisconnect != null) return null
+        return DesktopUnlockInputs(
+            targetId = cur.targetId,
+            watchOnly = cur.watchOnly,
+            surface = when {
+                !cur.toolsOnly -> AutoUnlockSurface.Desktop
+                windowMode.state.value.active -> AutoUnlockSurface.WindowMode
+                else -> AutoUnlockSurface.ToolsOnly
+            },
+            screen = _hostScreenState.value.takeIf { hostScreenReported },
+            terminalLock = cur.terminalLockState.takeIf { terminalLockReported },
+            privacy = cur.privacy,
+            clientLocked = appLockStore.state.value.locked,
+            authenticated = accountRepository.profile.value != null,
+        )
+    }
+
+    private fun showUnlockNotice(notice: DesktopUnlockNotice) {
+        when (notice) {
+            DesktopUnlockNotice.AutoUnlocked ->
+                RabbitToast.success(AppStrings.get(R.string.unlock_auto_done, "已使用保存的密码解锁"))
+            DesktopUnlockNotice.Remembered ->
+                RabbitToast.success(AppStrings.get(R.string.unlock_remembered, "密码已保存，下次连接时自动解锁"))
+            DesktopUnlockNotice.SavedPasswordInvalid ->
+                RabbitToast.warning(AppStrings.get(R.string.unlock_saved_invalid, "保存的密码已失效并已清除，请手动输入"))
+            is DesktopUnlockNotice.Failed -> RabbitToast.error(
+                when {
+                    notice.retryAfterSecs > 0 -> AppStrings.get(
+                        R.string.term_unlock_cooldown,
+                        "尝试次数过多，请 ${notice.retryAfterSecs} 秒后重试",
+                        notice.retryAfterSecs,
+                    )
+                    notice.invalidPassword -> AppStrings.get(R.string.unlock_failed_password, "系统密码错误")
+                    else -> notice.error?.let(NativeErrorLocalizer::localize)
+                        ?: AppStrings.get(R.string.unlock_failed, "解锁失败")
+                },
+            )
+        }
     }
 
     fun unlockTerminal(password: String, username: String? = null) {
@@ -1246,6 +1353,7 @@ class SessionManager(
         _media.value = MediaDiagnosticsModel()
         _networkDiagnostics.value = null
         _hostScreenState.value = null
+        desktopUnlock.onSessionClosed()
         resetRemoteCursorShape()
         windowMode.reset()
         _state.value = _state.value.withClearedSession(status)
@@ -1535,6 +1643,9 @@ class SessionManager(
                 if (cur.status !is SessionStatus.Reconnecting) {
                     firstFrameRenderedBaseline = _media.value.renderedFrames
                 }
+                hostScreenReported = false
+                terminalLockReported = false
+                desktopUnlock.onReconnected()
                 _state.value = cur.copy(
                     status = SessionStatus.Reconnecting(attempt, maxAttempts, reason),
                     codecs = CodecSession(),
@@ -1582,10 +1693,12 @@ class SessionManager(
             }
             "terminal_lock_state" -> if (data != null) {
                 val lockState = parseTerminalLockState(data)
+                terminalLockReported = true
                 _state.value = _state.value.copy(
                     terminalLockState = lockState,
                     lastTerminalUnlockResult = if (!lockState.required || lockState.unlocked) null else _state.value.lastTerminalUnlockResult,
                 )
+                desktopUnlock.evaluate()
             }
             "terminal_unlock_result" -> if (data != null) {
                 val res = parseTerminalUnlockResult(data)
@@ -1667,6 +1780,7 @@ class SessionManager(
             }
             "host_screen_state" -> if (data != null) {
                 val screen = HostScreenStateModel.parse(data)
+                hostScreenReported = true
                 if (_hostScreenState.value != screen) {
                     Log.i(
                         "RC_DIAG",
@@ -1675,6 +1789,8 @@ class SessionManager(
                     )
                     _hostScreenState.value = screen
                 }
+                // An unchanged report still confirms the state on a new connection.
+                desktopUnlock.evaluate()
             }
             "desktop_unlock_result" -> if (data != null) {
                 val res = DesktopUnlockResultModel.parse(data)
@@ -1683,6 +1799,11 @@ class SessionManager(
                     "sessionUpdate desktop_unlock_result ok=${res.ok} alreadyUnlocked=${res.alreadyUnlocked} " +
                         "invalidPassword=${res.invalidPassword} retryAfter=${res.retryAfterSecs}",
                 )
+                desktopUnlock.onUnlockResult(res)
+            }
+            "verify_system_password_result" -> if (data != null) {
+                val res = DesktopUnlockResultModel.parse(data)
+                desktopUnlock.onVerifyResult(res.ok, res.invalidPassword, res.error)
             }
             else -> if (SessionUpdateKinds.isWindowModeEvent(kind)) {
                 if (loggedWindowEventKinds.add(kind)) Log.i("RC_DIAG", "sessionUpdate $kind (window mode)")
