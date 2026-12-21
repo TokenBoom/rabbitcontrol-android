@@ -864,6 +864,8 @@ fun DesktopSessionScreen(
             )
         }
 
+        AutoUnlockBanner(viewModel, Modifier.align(Alignment.TopCenter).systemBarsPadding().padding(top = 12.dp))
+
         // Connection / First-Frame / Switching / Reconnecting Overlay
         val st = state.status
         val isConnectingLike = st is SessionStatus.Connecting ||

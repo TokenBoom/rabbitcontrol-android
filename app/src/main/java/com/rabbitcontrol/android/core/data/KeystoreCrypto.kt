@@ -4,15 +4,17 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import java.security.KeyStore
+import java.security.ProviderException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 internal object KeystoreCrypto {
-    fun encrypt(alias: String, plaintext: String, aad: ByteArray? = null): String {
+    /** [hardened] only matters when the key is first created: AES-256, in StrongBox where the device has one. */
+    fun encrypt(alias: String, plaintext: String, aad: ByteArray? = null, hardened: Boolean = false): String {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey(alias))
+        cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey(alias, hardened))
         if (aad != null) {
             cipher.updateAAD(aad)
         }
@@ -28,7 +30,8 @@ internal object KeystoreCrypto {
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(
                 Cipher.DECRYPT_MODE,
-                getOrCreateKey(alias),
+                // A missing key cannot open anything, and creating one here would skip the hardening.
+                existingKey(alias) ?: return null,
                 GCMParameterSpec(128, Base64.decode(parts[0], Base64.NO_WRAP)),
             )
             if (aad != null) {
@@ -38,20 +41,36 @@ internal object KeystoreCrypto {
         }.getOrNull()
     }
 
-    private fun getOrCreateKey(alias: String): SecretKey {
-        val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        (store.getKey(alias, null) as? SecretKey)?.let { return it }
-        return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").run {
-            init(
-                KeyGenParameterSpec.Builder(
-                    alias,
-                    KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
+    /** Everything sealed under [alias] becomes unreadable. */
+    fun deleteKey(alias: String) {
+        KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry(alias)
+    }
+
+    private fun existingKey(alias: String): SecretKey? =
+        KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.getKey(alias, null) as? SecretKey
+
+    private fun getOrCreateKey(alias: String, hardened: Boolean): SecretKey {
+        existingKey(alias)?.let { return it }
+        fun generate(strongBox: Boolean) =
+            KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").run {
+                init(
+                    KeyGenParameterSpec.Builder(
+                        alias,
+                        KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
+                    )
+                        .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                        .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                        .apply { if (hardened) setKeySize(256).setIsStrongBoxBacked(strongBox) }
+                        .build(),
                 )
-                    .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                    .build(),
-            )
-            generateKey()
+                generateKey()
+            }
+        if (!hardened) return generate(strongBox = false)
+        return try {
+            generate(strongBox = true)
+        } catch (_: ProviderException) {
+            // No StrongBox on this device, or it refused. The TEE-backed keystore still applies.
+            generate(strongBox = false)
         }
     }
 }
