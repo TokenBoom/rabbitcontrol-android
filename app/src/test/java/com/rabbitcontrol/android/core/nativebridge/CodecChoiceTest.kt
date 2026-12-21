@@ -34,13 +34,19 @@ class CodecChoiceTest {
         assertNull(readCodecChoiceSnapshot { "{}" })
     }
 
-    @Test fun onlyNewCoresReceiveChoiceCommands() {
-        assertEquals(JSONObject("""{"type":"set_codec_choice","mode":"auto"}""").toString(),
-            codecChoiceCommand("auto", true)?.toString())
+    @Test fun keepsTheOrderCoreSortedTheOptionsIn() {
+        val state = CodecChoiceSnapshot.parse(JSONObject("""{"v1_active":true,"options":[
+            {"codec":"h264","selectable":true},{"codec":"av1","selectable":false},{"codec":"hevc","selectable":false}
+        ]}"""))!!
+        assertEquals(listOf("h264", "av1", "hevc"), state.options.keys.toList())
+    }
+
+    @Test fun choiceCommandsAlwaysNameACodec() {
         assertEquals(JSONObject("""{"type":"set_codec_choice","mode":"manual","codec":"av1"}""").toString(),
             codecChoiceCommand("av1", true)?.toString())
         assertEquals(JSONObject("""{"type":"set_codec","codec":"hevc"}""").toString(),
             codecChoiceCommand("hevc", false)?.toString())
+        assertNull(codecChoiceCommand("auto", true))
         assertNull(codecChoiceCommand("auto", false))
         assertNull(codecChoiceCommand("invalid", true))
     }

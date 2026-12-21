@@ -780,7 +780,7 @@ class SessionManager(
             if (cur.status !is SessionStatus.Streaming || pendingDisconnect != null) return
             val codecs = cur.codecs
             val command = codecChoiceCommand(id, codecs.supported) ?: return
-            if (id != "auto" && codecs.active?.let { it.options[id]?.selectable != true } == true) return
+            if (codecs.active?.let { it.options[id]?.selectable != true } == true) return
             if (codecs.requested == id) return
             Core.sendSessionCommand(command.toString())
             _state.value = cur.copy(codecs = codecs.request(id))

@@ -920,13 +920,11 @@
     <string name="tool_permission_disabled_term">遠端主機目前已停用遠端終端機權限</string>
     <string name="tool_permission_disabled_pm">遠端主機目前已停用連接埠轉發權限</string>
 
-    <string name="codec_auto">自動選擇</string>
     <string name="codec_recommended">推薦</string>
     <string name="codec_no_encoder">被控端缺少硬編</string>
     <string name="codec_no_decoder">本機缺少硬解</string>
     <string name="codec_slow">效能未達標（可嘗試）</string>
     <string name="codec_retry">上次執行失敗（可重試）</string>
-    <string name="codec_legacy">需更新核心</string>
     <string name="codec_unsupported">對端協定不支援</string>
     <string name="codec_bounds">超出硬體支援範圍</string>
     <string name="codec_disabled">硬體加速已關閉</string>
@@ -951,6 +949,7 @@
     <string name="codec_fallback">編碼已回退 · %1$s</string>
     <string name="codec_rejected">切換遭拒 · %1$s</string>
     <string name="codec_unavailable">畫面無法顯示 · %1$s</string>
+    <string name="codec_software_mode">目前使用 %1$s（軟體相容模式）</string>
     <string name="cp_video_codec">視訊編碼格式</string>
     <string name="cp_decode_mode">解碼方式</string>
     <string name="cp_decode_hw">硬解（硬體加速）</string>
