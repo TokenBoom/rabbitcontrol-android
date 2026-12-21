@@ -177,6 +177,7 @@ class AnsiTerminalBuffer(
                 1 -> for (c in 0..cursorX.coerceAtMost(cols - 1)) grid[cursorY][c] = Cell()
                 2 -> for (c in 0 until cols) grid[cursorY][c] = Cell()
             }
+            'X' -> for (c in cursorX until min(cols, cursorX + p0.coerceIn(1, cols))) grid[cursorY][c] = Cell()
             'm' -> applySgr(if (params.isEmpty()) listOf(0) else params)
         }
     }
