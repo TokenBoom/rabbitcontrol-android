@@ -112,13 +112,13 @@ fun TerminalScreen(
     val terminalFontFamily = remember(typeface) { FontFamily(typeface) }
     val fontSettings by viewModel.fontSettings.collectAsStateWithLifecycle()
     var showFontSettings by rememberSaveable { mutableStateOf(false) }
-    val savedDeviceIds by viewModel.savedDeviceIds.collectAsStateWithLifecycle()
+    val savedDeviceKeys by viewModel.savedDeviceKeys.collectAsStateWithLifecycle()
 
     var renameTarget by remember { mutableStateOf<TerminalSessionSummary?>(null) }
     var renameDraft by remember { mutableStateOf("") }
 
     val inInteractiveTerm = activeTermId != null
-    val hasSavedPw = sessionState.targetId.isNotBlank() && sessionState.targetId in savedDeviceIds
+    val hasSavedPw = viewModel.credentialKey(sessionState.targetId)?.let { it in savedDeviceKeys } == true
     val lockState = sessionState.terminalLockState
     val showUnlockModal = lockState.required && !lockState.unlocked
     var sidebarVisible by rememberSaveable { mutableStateOf(true) }
@@ -163,7 +163,7 @@ fun TerminalScreen(
                         }
                     }
                     if (hasSavedPw) {
-                        val clearedMsg = stringResource(R.string.detail_cleared_term_pw)
+                        val clearedMsg = stringResource(R.string.detail_cleared_os_password)
                         IconButton(
                             onClick = {
                                 viewModel.clearSavedPassword()
@@ -173,7 +173,7 @@ fun TerminalScreen(
                         ) {
                             Icon(
                                 Icons.Rounded.KeyOff,
-                                stringResource(R.string.detail_clear_term_pw),
+                                stringResource(R.string.detail_clear_os_password),
                                 tint = if (inInteractiveTerm) SessionPalette.muted else palette.muted,
                             )
                         }

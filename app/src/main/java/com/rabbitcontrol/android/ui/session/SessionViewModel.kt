@@ -25,6 +25,7 @@ import com.rabbitcontrol.android.core.nativebridge.MediaDiagnosticsModel
 import com.rabbitcontrol.android.core.session.ActiveSessionState
 import com.rabbitcontrol.android.core.session.ClipboardSyncBridge
 import com.rabbitcontrol.android.core.session.NetworkDiagnosticsModel
+import com.rabbitcontrol.android.core.session.DesktopUnlockUiState
 import com.rabbitcontrol.android.core.session.HostScreenStateModel
 import com.rabbitcontrol.android.core.session.RemoteCursorShape
 import com.rabbitcontrol.android.core.session.window.WindowModeManager
@@ -60,7 +61,13 @@ class SessionViewModel(
     val windowModeState: StateFlow<WindowModeState> = sessionManager.windowMode.state
     val hostScreenState: StateFlow<HostScreenStateModel?> = sessionManager.hostScreenState
 
-    fun unlockDesktop(password: String, username: String?) = sessionManager.unlockDesktop(password, username)
+    val desktopUnlock: StateFlow<DesktopUnlockUiState> = sessionManager.desktopUnlockState
+
+    fun unlockDesktop(password: String, username: String?, remember: Boolean) =
+        sessionManager.unlockDesktop(password, username, remember)
+    fun unlockDesktopWithSavedPassword() = sessionManager.unlockDesktopWithSavedPassword()
+    fun cancelAutoUnlock() = sessionManager.cancelAutoUnlock()
+    fun confirmAutoUnlock(token: Long, granted: Boolean) = sessionManager.confirmAutoUnlock(token, granted)
     val prefs: StateFlow<InteractionPrefs> = prefsStore.state
     val sidebarConfig: StateFlow<SidebarConfig> = layoutStore.sidebarConfig
     val keymapState: StateFlow<KeyMapState> = layoutStore.keymapState

@@ -1055,8 +1055,6 @@
     <string name="detail_tools_session_title">Tools-only session</string>
     <string name="detail_tools_session_running">Active</string>
     <string name="detail_tools_session_sub">Desktop video is off</string>
-    <string name="detail_clear_term_pw">Clear Saved Terminal Password</string>
-    <string name="detail_cleared_term_pw">Saved terminal password cleared</string>
 
     <string name="pm_auto_persist_hint">Rules are saved per device and auto-restored on reconnect</string>
 
@@ -1230,7 +1228,6 @@
     <string name="wm_unlock">Unlock</string>
     <string name="wm_unlock_title">Unlock remote desktop</string>
     <string name="wm_unlock_user">Account: %1$s</string>
-    <string name="wm_unlock_password_hint">macOS login password</string>
     <string name="wm_drop_sending">Sending %1$s…</string>
     <string name="wm_drop_done">%1$s delivered</string>
     <string name="wm_drop_failed">Couldn\'t send %1$s</string>
@@ -1279,4 +1276,41 @@
     <string name="wm_write_first">Tap Insert to send your draft first</string>
     <string name="kbd_small">Mini</string>
     <string name="kbd_pan_view">Drag vertically to move the desktop</string>
+    <!-- Saved system login password and unlock on connect -->
+    <string name="unlock_auto_banner">Host is locked. Unlocking…</string>
+    <string name="unlock_auto_confirm">Confirm it\'s you to unlock the host</string>
+    <string name="unlock_prompt_title">Confirm it\'s you</string>
+    <string name="unlock_prompt_auto">Unlock %1$s with the saved password</string>
+    <string name="unlock_prompt_manage">Manage the system login password for %1$s</string>
+    <string name="unlock_gate_unavailable">Set a screen lock or turn on App Lock before saving and using device passwords</string>
+    <string name="unlock_auto_done">Unlocked with the saved password</string>
+    <string name="unlock_remembered">Password saved. This device unlocks on connect.</string>
+    <string name="unlock_saved_invalid">The saved password no longer works and was removed. Enter it manually.</string>
+    <string name="unlock_failed_password">Wrong system password</string>
+    <string name="unlock_failed">Couldn\'t unlock</string>
+    <string name="unlock_remember">Remember and unlock on connect</string>
+    <string name="unlock_use_saved">Unlock with saved password</string>
+    <string name="detail_auto_unlock">Unlock on connect</string>
+    <string name="detail_auto_unlock_sub">Unlocks the host\'s lock screen with the saved system password when you connect</string>
+    <string name="detail_set_os_password">Set system login password</string>
+    <string name="detail_change_os_password">Change system login password</string>
+    <string name="detail_os_password_saved">Saved</string>
+    <string name="detail_os_password_hint">Stored encrypted on this phone only. Used to unlock this device\'s lock screen and remote terminal.</string>
+    <string name="detail_os_password_checking">Checking with the host…</string>
+    <string name="detail_os_password_verified">Password verified and saved</string>
+    <string name="detail_os_password_unverified">Password saved. It is checked the next time you connect to a locked screen.</string>
+    <string name="detail_os_password_wrong">Wrong system password. Check it and try again.</string>
+    <string name="detail_os_password_timeout">The check timed out. Check the network and try again.</string>
+    <string name="detail_os_password_failed">Couldn\'t check the password. Try again.</string>
+    <string name="detail_os_password_not_saved">Couldn\'t save the password</string>
+    <string name="detail_clear_os_password">Clear saved system password</string>
+    <string name="detail_cleared_os_password">Saved system password cleared</string>
+    <string name="sec_saved_pw_section">Saved device passwords</string>
+    <string name="sec_saved_pw_sub">System login passwords are stored encrypted on this phone and removed when you sign out, switch servers or remove the device.</string>
+    <string name="sec_saved_pw_empty">No system login passwords saved</string>
+    <string name="sec_saved_pw_auto">Unlocks on connect</string>
+    <string name="sec_saved_pw_only">Saved only</string>
+    <string name="sec_saved_pw_clear_all">Clear all saved passwords</string>
+    <string name="sec_saved_pw_clear_all_msg">This removes every saved system login password from this phone and turns off unlock on connect for those devices.</string>
+    <string name="sec_saved_pw_cleared">All saved passwords cleared</string>
 </resources>

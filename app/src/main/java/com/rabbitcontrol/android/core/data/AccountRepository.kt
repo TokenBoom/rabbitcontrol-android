@@ -55,6 +55,7 @@ data class ServerProbeCheck(
 class AccountRepository(
     context: Context,
     private val prefsStore: InteractionPrefsStore = InteractionPrefsStore(context.applicationContext),
+    private val credentialStore: DeviceCredentialStore,
 ) {
     private val appContext = context.applicationContext
     private val prefs = appContext.getSharedPreferences("rabbitcontrol_account", Context.MODE_PRIVATE)
@@ -258,6 +259,7 @@ class AccountRepository(
                                         }
                                     }
                                     "kicked" -> {
+                                        credentialStore.clearAll()
                                         val reason = ev.optString("reason")
                                         if (reason.isNotBlank()) {
                                             _kickedNotice.value = reason
@@ -677,6 +679,8 @@ class AccountRepository(
         pendingNativeRestoreJob?.cancel()
         NativeRuntimeBootstrap.ensureReady(appContext)
         runCatching { Core.account(JSONObject().put("action", "disconnect").toString()) }
+        // Saving the active server's settings also lands here and must not forget its devices.
+        if (_server.value?.id != target.id) credentialStore.clearAll()
         prefs.edit().putString(KEY_ACTIVE_SERVER_ID, target.id).commit()
         tokens = null
         _profile.value = null
@@ -701,6 +705,7 @@ class AccountRepository(
                 switchServer(next)
             } else {
                 runCatching { Core.account(JSONObject().put("action", "disconnect").toString()) }
+                credentialStore.clearAll()
                 prefs.edit().remove(KEY_ACTIVE_SERVER_ID).commit()
                 tokens = null
                 _profile.value = null
@@ -840,6 +845,7 @@ class AccountRepository(
             )
         }
         _devices.value = _devices.value.filterNot { it.id == deviceId }
+        credentialStore.clear(deviceId)
     }
 
     suspend fun renameDevice(deviceId: String, alias: String): RemoteDevice = withContext(Dispatchers.IO) {
@@ -942,6 +948,7 @@ class AccountRepository(
             tokens = null
             _profile.value = null
             _devices.value = emptyList()
+            credentialStore.clearAll()
         }
         prefs.edit()
             .remove(tokenKey(target))

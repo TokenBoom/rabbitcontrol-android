@@ -36,7 +36,6 @@ import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Cable
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Key
@@ -139,7 +138,6 @@ fun DeviceDetailScreen(
     val connectError by viewModel.connectError.collectAsStateWithLifecycle()
     val favorites by viewModel.favoriteTargets.collectAsStateWithLifecycle()
     val liveDevices by viewModel.devices.collectAsStateWithLifecycle()
-    val savedTerminalPasswordIds by viewModel.savedTerminalPasswordIds.collectAsStateWithLifecycle()
     val liveDevice = remember(device, liveDevices) {
         liveDevices.firstOrNull { it.id == device.id } ?: device
     }
@@ -510,35 +508,7 @@ fun DeviceDetailScreen(
                         }
                     }
 
-                    if (liveDevice.id in savedTerminalPasswordIds) {
-                        val clearedMsg = stringResource(R.string.detail_cleared_term_pw)
-                        Spacer(modifier = Modifier.height(8.dp))
-                        HorizontalDivider(color = palette.line, thickness = 1.dp)
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .defaultMinSize(minHeight = 44.dp)
-                                .clip(RoundedCornerShape(RabbitRadius.Sm))
-                                .clickable {
-                                    viewModel.clearSavedTerminalPassword(liveDevice.id)
-                                    RabbitToast.info(clearedMsg)
-                                }
-                                .padding(vertical = 4.dp),
-                        ) {
-                            Icon(Icons.Rounded.DeleteOutline, null, tint = palette.muted, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Text(
-                                text = stringResource(R.string.detail_clear_term_pw),
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = palette.text,
-                                modifier = Modifier.weight(1f),
-                            )
-                            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = palette.muted)
-                        }
-                    }
+                    DevicePasswordSection(liveDevice, viewModel)
 
                     if (liveDevice.id.isNotBlank() && !liveDevice.id.contains(':')) {
                         Spacer(modifier = Modifier.height(8.dp))

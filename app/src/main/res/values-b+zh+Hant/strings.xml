@@ -1055,8 +1055,6 @@
     <string name="detail_tools_session_title">純工具工作階段</string>
     <string name="detail_tools_session_running">執行中</string>
     <string name="detail_tools_session_sub">桌面畫面未開啟</string>
-    <string name="detail_clear_term_pw">清除已記住的終端機系統密碼</string>
-    <string name="detail_cleared_term_pw">已清除記住的終端機系統密碼</string>
 
     <string name="pm_auto_persist_hint">映射規則依目標裝置本機儲存，重新連線後自動還原</string>
 
@@ -1230,7 +1228,6 @@
     <string name="wm_unlock">解鎖</string>
     <string name="wm_unlock_title">解鎖遠端桌面</string>
     <string name="wm_unlock_user">帳戶：%1$s</string>
-    <string name="wm_unlock_password_hint">macOS 登入密碼</string>
     <string name="wm_drop_sending">正在傳送 %1$s…</string>
     <string name="wm_drop_done">%1$s 已送達</string>
     <string name="wm_drop_failed">%1$s 傳送失敗</string>
@@ -1279,4 +1276,41 @@
     <string name="wm_write_first">草稿還在手機上，請先點「寫入」</string>
     <string name="kbd_small">小鍵盤</string>
     <string name="kbd_pan_view">上下拖動畫面</string>
+    <!-- Saved system login password and unlock on connect -->
+    <string name="unlock_auto_banner">偵測到鎖定畫面，正在自動解鎖…</string>
+    <string name="unlock_auto_confirm">驗證身分後自動解鎖</string>
+    <string name="unlock_prompt_title">驗證身分</string>
+    <string name="unlock_prompt_auto">使用已儲存的密碼解鎖 %1$s</string>
+    <string name="unlock_prompt_manage">管理 %1$s 的系統登入密碼</string>
+    <string name="unlock_gate_unavailable">請先設定手機螢幕鎖定或開啟應用程式鎖，再儲存和使用裝置密碼</string>
+    <string name="unlock_auto_done">已使用儲存的密碼解鎖</string>
+    <string name="unlock_remembered">密碼已儲存，下次連線時自動解鎖</string>
+    <string name="unlock_saved_invalid">儲存的密碼已失效並已清除，請手動輸入</string>
+    <string name="unlock_failed_password">系統密碼錯誤</string>
+    <string name="unlock_failed">解鎖失敗</string>
+    <string name="unlock_remember">記住密碼並在下次連線時自動解鎖</string>
+    <string name="unlock_use_saved">使用已儲存的密碼解鎖</string>
+    <string name="detail_auto_unlock">連線時自動解鎖</string>
+    <string name="detail_auto_unlock_sub">連線後發現被控端鎖定畫面時，用儲存的系統登入密碼解鎖</string>
+    <string name="detail_set_os_password">設定系統登入密碼</string>
+    <string name="detail_change_os_password">修改系統登入密碼</string>
+    <string name="detail_os_password_saved">已儲存</string>
+    <string name="detail_os_password_hint">密碼僅加密儲存在本機，用於解鎖該裝置的鎖定畫面和遠端終端機。</string>
+    <string name="detail_os_password_checking">正在向被控端驗證密碼…</string>
+    <string name="detail_os_password_verified">密碼驗證通過並已儲存</string>
+    <string name="detail_os_password_unverified">密碼已儲存，將在下次鎖定畫面連線時驗證</string>
+    <string name="detail_os_password_wrong">系統密碼錯誤，請核對後重新輸入</string>
+    <string name="detail_os_password_timeout">驗證逾時，請檢查網路後重試</string>
+    <string name="detail_os_password_failed">密碼驗證失敗，請重試</string>
+    <string name="detail_os_password_not_saved">密碼儲存失敗</string>
+    <string name="detail_clear_os_password">清除已儲存的系統登入密碼</string>
+    <string name="detail_cleared_os_password">已清除儲存的系統登入密碼</string>
+    <string name="sec_saved_pw_section">已儲存的裝置密碼</string>
+    <string name="sec_saved_pw_sub">系統登入密碼僅加密儲存在本機，登出、切換伺服器或移除裝置時自動清除。</string>
+    <string name="sec_saved_pw_empty">尚未儲存任何裝置的系統登入密碼</string>
+    <string name="sec_saved_pw_auto">自動解鎖</string>
+    <string name="sec_saved_pw_only">僅儲存</string>
+    <string name="sec_saved_pw_clear_all">清除全部已儲存密碼</string>
+    <string name="sec_saved_pw_clear_all_msg">將刪除本機儲存的全部裝置系統登入密碼，並關閉這些裝置的自動解鎖。</string>
+    <string name="sec_saved_pw_cleared">已清除全部已儲存密碼</string>
 </resources>

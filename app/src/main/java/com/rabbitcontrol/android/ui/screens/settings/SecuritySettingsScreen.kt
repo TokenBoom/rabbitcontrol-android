@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Password
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.VerifiedUser
@@ -52,6 +53,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.rabbitcontrol.android.R
 import com.rabbitcontrol.android.core.data.AccountRepository
 import com.rabbitcontrol.android.core.data.AppLockStore
+import com.rabbitcontrol.android.core.data.DeviceCredentialStore
 import com.rabbitcontrol.android.core.data.InteractionPrefsStore
 import com.rabbitcontrol.android.core.error.RcUiErrorCodec
 import com.rabbitcontrol.android.core.i18n.AppStrings
@@ -76,6 +78,77 @@ import org.koin.compose.koinInject
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+
+/** The devices whose system login password is saved on this phone, and a way to forget them all. */
+@Composable
+private fun SavedDevicePasswordsCard() {
+    val palette = LocalRabbitPalette.current
+    val credentials: DeviceCredentialStore = koinInject()
+    val accountRepo: AccountRepository = koinInject()
+    val saved by credentials.saved.collectAsStateWithLifecycle()
+    val autoUnlock by credentials.autoUnlock.collectAsStateWithLifecycle()
+    val devices by accountRepo.devices.collectAsStateWithLifecycle()
+    val names = remember(devices) { devices.mapNotNull { d -> credentials.keyOf(d.id)?.let { it to d.name } }.toMap() }
+    var confirmClear by remember { mutableStateOf(false) }
+
+    RabbitCard(modifier = Modifier.fillMaxWidth()) {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+            Icon(Icons.Rounded.Password, null, tint = palette.primaryText, modifier = Modifier.size(20.dp))
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                stringResource(R.string.sec_saved_pw_section),
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = palette.text,
+            )
+        }
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(stringResource(R.string.sec_saved_pw_sub), fontSize = 12.sp, color = palette.muted)
+        Spacer(modifier = Modifier.height(8.dp))
+        if (saved.isEmpty()) {
+            Text(stringResource(R.string.sec_saved_pw_empty), fontSize = 13.sp, color = palette.muted)
+            return@RabbitCard
+        }
+        saved.sortedBy { names[it] ?: it }.forEach { key ->
+            HorizontalDivider(color = palette.line, thickness = 1.dp)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),
+            ) {
+                Text(names[key] ?: key, fontSize = 14.sp, color = palette.text, maxLines = 1, modifier = Modifier.weight(1f))
+                Spacer(modifier = Modifier.width(8.dp))
+                RabbitStatusPill(
+                    label = stringResource(if (key in autoUnlock) R.string.sec_saved_pw_auto else R.string.sec_saved_pw_only),
+                    tone = if (key in autoUnlock) StatusTone.Success else StatusTone.Muted,
+                )
+            }
+        }
+        Spacer(modifier = Modifier.height(8.dp))
+        RabbitSecondaryButton(
+            label = stringResource(R.string.sec_saved_pw_clear_all),
+            onClick = { confirmClear = true },
+            modifier = Modifier.fillMaxWidth(),
+            textColor = palette.danger,
+        )
+    }
+
+    if (confirmClear) {
+        val cleared = stringResource(R.string.sec_saved_pw_cleared)
+        RabbitDialog(
+            title = stringResource(R.string.sec_saved_pw_clear_all),
+            message = stringResource(R.string.sec_saved_pw_clear_all_msg),
+            confirmLabel = stringResource(R.string.common_clear),
+            dismissLabel = stringResource(R.string.common_cancel),
+            destructive = true,
+            onDismissRequest = { confirmClear = false },
+            onConfirm = {
+                credentials.clearAll()
+                confirmClear = false
+                RabbitToast.info(cleared)
+            },
+        )
+    }
+}
 
 private enum class PinDialogMode {
     SetPin,
@@ -282,6 +355,8 @@ fun SecuritySettingsScreen(
                     onCheckedChange = { on -> prefsStore.update { it.copy(autoLockRemoteOnDisconnect = on) } },
                 )
             }
+
+            SavedDevicePasswordsCard()
 
             // Card 3: Local mTLS Device Certificate
             RabbitCard(modifier = Modifier.fillMaxWidth()) {

@@ -75,6 +75,7 @@ import com.rabbitcontrol.android.R
 import com.rabbitcontrol.android.core.data.TouchInputMode
 import com.rabbitcontrol.android.core.input.PrecisionTouchLayer
 import com.rabbitcontrol.android.core.input.RemoteInputRouter
+import com.rabbitcontrol.android.core.session.AutoUnlockStage
 import com.rabbitcontrol.android.core.session.SessionStatus
 import com.rabbitcontrol.android.core.session.window.RemoteWindow
 import com.rabbitcontrol.android.core.session.window.RemoteWindowState
@@ -87,8 +88,9 @@ import com.rabbitcontrol.android.core.video.NativeVideoStageView
 import com.rabbitcontrol.android.session.Core
 import com.rabbitcontrol.android.ui.components.RabbitDialog
 import com.rabbitcontrol.android.ui.components.RabbitSwitchRow
-import com.rabbitcontrol.android.ui.components.RabbitTextField
 import com.rabbitcontrol.android.ui.components.RabbitToast
+import com.rabbitcontrol.android.ui.session.AutoUnlockBanner
+import com.rabbitcontrol.android.ui.session.DesktopUnlockDialog
 import com.rabbitcontrol.android.ui.session.SessionViewModel
 import com.rabbitcontrol.android.ui.theme.RabbitRadius
 import com.rabbitcontrol.android.ui.theme.SessionPalette
@@ -379,7 +381,10 @@ fun WindowModeScreen(viewModel: SessionViewModel, onExitSession: () -> Unit, app
                         )
                     }
                 }
-                if (hostScreen?.locked == true && hostScreen?.supportsDesktopUnlock == true && !session.watchOnly) {
+                val unlock by viewModel.desktopUnlock.collectAsStateWithLifecycle()
+                if (unlock.stage != AutoUnlockStage.Idle) {
+                    AutoUnlockBanner(viewModel, Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp))
+                } else if (hostScreen?.locked == true && hostScreen?.supportsDesktopUnlock == true && !session.watchOnly) {
                     LockedBanner(
                         onUnlock = { showUnlock = true },
                         modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp),
@@ -426,13 +431,7 @@ fun WindowModeScreen(viewModel: SessionViewModel, onExitSession: () -> Unit, app
             onDismiss = { showAudio = false },
         )
     }
-    if (showUnlock) {
-        DesktopUnlockDialog(
-            username = hostScreen?.username,
-            onSubmit = { pw -> viewModel.unlockDesktop(pw, hostScreen?.username) },
-            onDismiss = { showUnlock = false },
-        )
-    }
+    if (showUnlock) DesktopUnlockDialog(viewModel, onDismiss = { showUnlock = false })
     if (confirmExit) {
         RabbitDialog(
             title = stringResource(R.string.wm_exit_title),
@@ -794,28 +793,3 @@ private fun AudioSettingsDialog(
     }
 }
 
-@Composable
-private fun DesktopUnlockDialog(username: String?, onSubmit: (String) -> Unit, onDismiss: () -> Unit) {
-    var password by remember { mutableStateOf("") }
-    RabbitDialog(
-        title = stringResource(R.string.wm_unlock_title),
-        message = username?.let { stringResource(R.string.wm_unlock_user, it) },
-        confirmLabel = stringResource(R.string.wm_unlock),
-        dismissLabel = stringResource(R.string.common_cancel),
-        confirmEnabled = password.isNotEmpty(),
-        darkSessionStyle = true,
-        onDismissRequest = onDismiss,
-        onConfirm = {
-            onSubmit(password)
-            onDismiss()
-        },
-    ) {
-        RabbitTextField(
-            value = password,
-            onValueChange = { password = it },
-            placeholder = stringResource(R.string.wm_unlock_password_hint),
-            isPassword = true,
-            modifier = Modifier.fillMaxWidth(),
-        )
-    }
-}
