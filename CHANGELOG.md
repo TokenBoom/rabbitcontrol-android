@@ -14,6 +14,40 @@ All notable user-facing changes to **RabbitControl Android** are documented in t
 
 ---
 
+## [v0.2.15] - 2026-12-26
+
+This release adds automatic desktop unlock, simplifies video codec selection, and bundles signed `rabbitcontrol-core v0.2.102`.
+
+### Changed & Added
+
+- Save a computer’s system login password in Device Details and enable automatic unlock on connection. If you lock the computer during the session, it stays locked (#71).
+- Manage saved passwords in Settings → Security. Passwords are encrypted on this phone and shared with the remote terminal. Signing out or switching servers clears them. Removing a device clears its password.
+- Choose between AV1, HEVC, and H.264. The menu shows the active codec and puts unavailable options last. The app automatically selects a compatible codec when you connect (#69).
+- Open a remote terminal on supported Windows hosts through ConPTY (#70).
+- Update the app to `0.2.15` (`versionCode = 39`).
+
+### Fixed
+
+- Prevent large keyframes from being discarded mid-transmission and reduce unnecessary retries on static screens at low frame rates (#75).
+- Clear leftover characters after pressing Backspace in a Windows remote terminal (#70).
+
+---
+
+## [v0.2.14] - 2026-12-15
+
+This release bundles signed `rabbitcontrol-core v0.2.83` and adjusts how still frames are refined.
+
+### Changed & Added
+
+- Still-frame refinement defaults to off at target bitrates of 30 Mbps or higher and on below 30 Mbps. A manual setting takes precedence.
+- Update the app to `0.2.14` (`versionCode = 38`).
+
+### Fixed
+
+- Reapply the refinement setting after reconnecting or switching to desktop control to avoid unnecessary keyframe requests on static screens.
+
+---
+
 ## [v0.2.13] - 2026-12-14
 
 This release bundles signed `rabbitcontrol-core v0.2.81` and improves window-mode control, video codec selection, and portrait keyboard handling.
