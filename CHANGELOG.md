@@ -14,6 +14,22 @@ All notable user-facing changes to **RabbitControl Android** are documented in t
 
 ---
 
+## [v0.2.16] - 2027-01-02
+
+This release bundles signed `rabbitcontrol-core v0.2.105`, syncs the error catalog to `spec v1.0.4`, and improves certificate expiration diagnostics, high-refresh-rate frame delivery, and standby efficiency.
+
+### Changed & Added
+
+- Sync the error catalog to `rabbitcontrol-spec v1.0.4` with `pki.peer_cert_expired` (wire alias `peer_cert_expired`) and `power.*` error codes (#77).
+- Bundle signed `rabbitcontrol-core v0.2.105` (ABI v2), which also includes `v0.2.104` improvements: bounded buffering on cold wake for high-refresh-rate streams (≥90 FPS), elimination of duplicate encoder initialization on initial connect, and event-driven idle wakeup to reduce standby polling.
+- Update the app to `0.2.16` (`versionCode = 40`).
+
+### Fixed
+
+- Report an expired remote device certificate accurately as "Peer device certificate expired" (`pki.peer_cert_expired`) instead of blaming the local device certificate, and flush TLS 1.3 fatal alerts during relayed E2EE handshake failures (#77).
+
+---
+
 ## [v0.2.15] - 2026-12-26
 
 This release adds automatic desktop unlock, simplifies video codec selection, and bundles signed `rabbitcontrol-core v0.2.102`.
