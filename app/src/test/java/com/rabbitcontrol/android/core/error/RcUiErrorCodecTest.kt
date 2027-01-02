@@ -4,6 +4,7 @@ import com.rabbitcontrol.android.error.RcErrorAction
 import com.rabbitcontrol.android.error.RcErrorCodes
 import com.rabbitcontrol.android.error.RcErrorPresentation
 import com.rabbitcontrol.android.error.RcErrorSeverity
+import com.rabbitcontrol.android.ui.components.RcErrorHub
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -120,5 +121,69 @@ class RcUiErrorCodecTest {
         assertEquals(RcErrorPresentation.BANNER, ui.presentation)
         assertEquals(RcErrorAction.RETRY, ui.action)
         assertEquals("codec=hevc: configure failed", ui.detail)
+    }
+
+    @Test
+    fun peerCertExpired_parsesDistinctlyFromLocalCertExpired() {
+        assertEquals("1.0.4", RcErrorCodes.SPEC_VERSION)
+        assertEquals(RcErrorCodes.PKI_PEER_CERT_EXPIRED, RcErrorCodes.resolveWireAlias("peer_cert_expired"))
+        assertEquals(RcErrorCodes.PKI_PEER_CERT_EXPIRED, RcErrorCodes.resolveWireAlias("pki.peer_cert_expired"))
+
+        val peerRaw = """
+            {
+              "code": "peer_cert_expired",
+              "title": "对端设备证书已过期",
+              "message": "远端设备的 mTLS 证书已超出有效期，无法通过安全握手。",
+              "suggestion": "请在被控端点击「设置 → 安全 → 立即续签」或重启被控端服务以刷新证书，并确认两端系统时钟准确。",
+              "severity": "warning",
+              "presentation": "modal",
+              "action": "retry",
+              "retryable": true,
+              "detail": "peer certificate expired"
+            }
+        """.trimIndent()
+        val peerUi = RcUiErrorCodec.fromThrowable(RuntimeException(peerRaw))
+        assertEquals(RcErrorCodes.PKI_PEER_CERT_EXPIRED, peerUi.code)
+        assertEquals("对端设备证书已过期", peerUi.title)
+        assertEquals("远端设备的 mTLS 证书已超出有效期，无法通过安全握手。", peerUi.message)
+        assertEquals(RcErrorSeverity.WARNING, peerUi.severity)
+        assertEquals(RcErrorPresentation.MODAL, peerUi.presentation)
+        assertEquals(RcErrorAction.RETRY, peerUi.action)
+        assertTrue(peerUi.retryable)
+
+        val localRaw = """
+            {
+              "code": "pki.cert_expired",
+              "title": "设备证书已过期",
+              "message": "本机设备 mTLS 证书已超出有效期，无法通过安全握手。",
+              "suggestion": "请检查本机系统时钟是否准确，并重新登录以续签设备证书。",
+              "severity": "warning",
+              "presentation": "banner",
+              "action": "relogin",
+              "retryable": false
+            }
+        """.trimIndent()
+        val localUi = RcUiErrorCodec.fromThrowable(RuntimeException(localRaw))
+        assertEquals(RcErrorCodes.PKI_CERT_EXPIRED, localUi.code)
+        assertEquals("设备证书已过期", localUi.title)
+        assertEquals(RcErrorPresentation.BANNER, localUi.presentation)
+        assertEquals(RcErrorAction.RELOGIN, localUi.action)
+        assertFalse(localUi.retryable)
+
+        RcErrorHub.dismissModal()
+        RcErrorHub.dismissBanner()
+        try {
+            RcErrorHub.present(peerUi)
+            assertEquals(RcErrorCodes.PKI_PEER_CERT_EXPIRED, RcErrorHub.modal.value?.error?.code)
+            assertEquals("对端设备证书已过期", RcErrorHub.modal.value?.error?.title)
+            assertNull(RcErrorHub.banner.value)
+
+            RcErrorHub.present(localUi)
+            assertEquals(RcErrorCodes.PKI_CERT_EXPIRED, RcErrorHub.banner.value?.error?.code)
+            assertEquals("设备证书已过期", RcErrorHub.banner.value?.error?.title)
+        } finally {
+            RcErrorHub.dismissModal()
+            RcErrorHub.dismissBanner()
+        }
     }
 }

@@ -1,12 +1,12 @@
 {
   "spec_repo": "TokenBoom/rabbitcontrol-spec",
-  "spec_version": "1.0.2",
+  "spec_version": "1.0.4",
   "files": [
     {
       "artifact": "kotlin-android",
       "source": "dist/kotlin-android/RcErrorModels.kt",
       "target": "app/src/main/java/com/rabbitcontrol/android/error/RcErrorModels.kt",
-      "sha256": "0a2b19b85fcbb0f2a0de50675771af52dbde7248667d3708055fb79f553f47bc"
+      "sha256": "076b419802b63c6a73ef1af650f9179d7802688cf468f608077f1b82cbfc5991"
     }
   ]
 }
